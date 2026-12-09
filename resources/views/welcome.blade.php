@@ -306,8 +306,8 @@
         </main>
 
         <footer>
-            &copy; Joshua Micallef, {{ date('Y') }} OzPAX &mdash; an independent community project for the VATSIM network.
-            &mdash; <a href="{{ route('credits') }}">Credits</a>
+            &copy; Joshua Micallef, {{ date('Y') }} <br>
+            OzPAX, an <a href="https://ozsystems.org">OzSystems</a> project <br>
         </footer>
     </body>
 </html>
