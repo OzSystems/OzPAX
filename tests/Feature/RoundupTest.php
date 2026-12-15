@@ -131,20 +131,25 @@ class RoundupTest extends TestCase
     public function test_flights_to_and_from_outside_vatpac_are_inbound_and_outbound(): void
     {
         Airport::create(['icao' => 'NZAA', 'name' => 'Auckland', 'lat' => -37.008, 'lon' => 174.792, 'is_vatpac' => false]);
+        Airport::create(['icao' => 'YSCB', 'name' => 'Canberra', 'lat' => -35.307, 'lon' => 149.195, 'is_vatpac' => true]);
+        Airport::create(['icao' => 'NFFN', 'name' => 'Nadi Intl', 'lat' => -17.755, 'lon' => 177.443, 'is_vatpac' => false]);
         $this->flight(444, 'ANZ104', 'YSSY', 'NZAA', '2026-12-08 09:00');
         $this->flight(444, 'ANZ103', 'NZAA', 'YSSY', '2026-12-09 09:00');
         $this->flight(555, 'QFA123', 'YSSY', 'YMML', '2026-12-10 09:00');
+        $this->flight(666, 'VOZ47', 'YSCB', 'YMML', '2026-12-11 09:00');
+        $this->flight(777, 'FJI910', 'NFFN', 'YSSY', '2026-12-11 10:00');
 
         $types = $this->getJson(self::URL, ['Authorization' => 'Bearer pax_key'])->assertOk()->json('types');
 
-        $this->assertSame(['domestic' => 1, 'inbound' => 1, 'outbound' => 1], array_map(fn ($t) => $t['flights'], $types));
+        $this->assertSame(['domestic' => 2, 'inbound' => 2, 'outbound' => 1], array_map(fn ($t) => $t['flights'], $types));
 
         $data = $this->getJson(self::URL, ['Authorization' => 'Bearer pax_key'])->json();
         // Both directions as one pair
         $this->assertSame(['a' => 'NZAA', 'b' => 'YSSY', 'flights' => 2, 'a_to_b' => 1, 'b_to_a' => 1, 'pilots' => 1],
             array_intersect_key($data['top_route_pairs'][0], array_flip(['a', 'b', 'flights', 'a_to_b', 'b_to_a', 'pilots'])));
-        // Sydney and Melbourne are major; Auckland is not
-        $this->assertSame(['YSSY', 'YMML'], array_column($data['major_airports'], 'icao'));
-        $this->assertSame(['NZAA'], array_column($data['regional_airports'], 'icao'));
+        // Sydney, Melbourne and Nadi are major; Auckland, overseas, is neither major nor regional
+        $this->assertSame(['YSSY', 'YMML', 'NFFN'], array_column($data['major_airports'], 'icao'));
+        $this->assertNotContains('NZAA', array_column($data['regional_airports'], 'icao'));
+        $this->assertSame(['YSCB'], array_column($data['regional_airports'], 'icao'));
     }
 }

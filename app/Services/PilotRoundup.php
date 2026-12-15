@@ -24,8 +24,8 @@ class PilotRoundup
 {
     private const SYDNEY = 'Australia/Sydney';
 
-    /** The roundup's major airports; every other airport is regional. */
-    public const MAJOR_AIRPORTS = ['YBCS', 'YBBN', 'YSSY', 'YMML', 'YPAD', 'YPPH', 'YPDN'];
+    /** The roundup's major airports, Nadi included. Every other Australian airport (an ICAO code starting Y) is regional; other airports overseas are neither. */
+    public const MAJOR_AIRPORTS = ['YBCS', 'YBBN', 'YSSY', 'YMML', 'YPAD', 'YPPH', 'YPDN', 'NFFN'];
 
     public function __construct(private CarbonImmutable $from, private CarbonImmutable $to, private int $limit = 5) {}
 
@@ -102,7 +102,7 @@ class PilotRoundup
                 ->sortBy(fn ($r) => [-$r['flights'], -$r['pilots'], $r['dep'].$r['arr']])->take($this->limit)->values(),
             'top_airports' => $movements->take($this->limit)->values(),
             'major_airports' => $movements->filter(fn ($a) => in_array($a['icao'], self::MAJOR_AIRPORTS, true))->take($this->limit)->values(),
-            'regional_airports' => $movements->reject(fn ($a) => in_array($a['icao'], self::MAJOR_AIRPORTS, true))->take($this->limit)->values(),
+            'regional_airports' => $movements->filter(fn ($a) => str_starts_with($a['icao'], 'Y') && ! in_array($a['icao'], self::MAJOR_AIRPORTS, true))->take($this->limit)->values(),
             // Both directions of a route together (YMML-YSSY and YSSY-YMML), airports in alphabetical order
             'top_route_pairs' => $flights->groupBy(fn ($f) => implode('-', collect([$f->dep, $f->arr])->sort()->all()))
                 ->map(function (Collection $g, string $key) {
