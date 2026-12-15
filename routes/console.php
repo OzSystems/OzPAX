@@ -23,7 +23,7 @@ Schedule::job(new SyncAirports)->daily();
 Schedule::job(new TopUpPassengerNamePool)->hourlyAt('18');
 Schedule::job(new CalculateAirportTiers)->hourlyAt('19');
 Schedule::job(new ExpireStrandedPassengers)->hourlyAt('20');
-Schedule::job(new GeneratePassengerItineraries)->hourlyAt('20');
+Schedule::job(new GeneratePassengerItineraries)->hourlyAt('21');
 
 // The copy of OzSystems' accounts (App\Services\OzSystems\Members), as on OzServer. Where nothing runs
 // the scheduler, EnsureOzSystemsSession refreshes it after a page instead, once it is five minutes old.
