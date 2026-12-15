@@ -24,6 +24,9 @@ class PilotRoundup
 {
     private const SYDNEY = 'Australia/Sydney';
 
+    /** The roundup's major airports; every other airport is regional. */
+    public const MAJOR_AIRPORTS = ['YBCS', 'YBBN', 'YSSY', 'YMML', 'YPAD', 'YPPH', 'YPDN'];
+
     public function __construct(private CarbonImmutable $from, private CarbonImmutable $to, private int $limit = 5) {}
 
     public function build(): array
@@ -50,6 +53,8 @@ class PilotRoundup
 
         $pax = (int) $flights->sum('pax');
         $delivered = $this->legs()->whereColumn('passenger_flight_history.arr', 'passengers.destination_icao')->count();
+
+        $movements = $this->airports($flights, $airports);
 
         return [
             'network' => 'VATPAC',
@@ -95,7 +100,21 @@ class PilotRoundup
                     'pilots' => $g->pluck('cid')->unique()->count(), 'distance_nm' => $g->first()->distance_nm, 'passengers' => (int) $g->sum('pax'),
                 ])
                 ->sortBy(fn ($r) => [-$r['flights'], -$r['pilots'], $r['dep'].$r['arr']])->take($this->limit)->values(),
-            'top_airports' => $this->airports($flights, $airports),
+            'top_airports' => $movements->take($this->limit)->values(),
+            'major_airports' => $movements->filter(fn ($a) => in_array($a['icao'], self::MAJOR_AIRPORTS, true))->take($this->limit)->values(),
+            'regional_airports' => $movements->reject(fn ($a) => in_array($a['icao'], self::MAJOR_AIRPORTS, true))->take($this->limit)->values(),
+            // Both directions of a route together (YMML-YSSY and YSSY-YMML), airports in alphabetical order
+            'top_route_pairs' => $flights->groupBy(fn ($f) => implode('-', collect([$f->dep, $f->arr])->sort()->all()))
+                ->map(function (Collection $g, string $key) {
+                    [$a, $b] = explode('-', $key, 2);
+
+                    return [
+                        'a' => $a, 'b' => $b, 'flights' => $g->count(),
+                        'a_to_b' => $g->where('dep', $a)->count(), 'b_to_a' => $g->where('dep', $b)->count(),
+                        'pilots' => $g->pluck('cid')->unique()->count(), 'distance_nm' => $g->first()->distance_nm,
+                    ];
+                })
+                ->sortBy(fn ($r) => [-$r['flights'], -$r['pilots'], $r['a'].$r['b']])->take($this->limit)->values(),
             'top_aircraft' => $flights->filter(fn ($f) => filled($f->aircraft_icao))->groupBy('aircraft_icao')
                 ->map(fn (Collection $g, string $type) => [
                     'type' => $type, 'name' => $types[$type]->name ?? null, 'flights' => $g->count(),
@@ -153,7 +172,7 @@ class PilotRoundup
             $movements[$f->arr]['arrivals']++;
         }
 
-        return collect($movements)->sortBy(fn ($a) => [-$a['movements'], $a['icao']])->take($this->limit)->values();
+        return collect($movements)->sortBy(fn ($a) => [-$a['movements'], $a['icao']])->values();
     }
 
     /** The passenger who flew the most legs in the period, and where those legs took them. */

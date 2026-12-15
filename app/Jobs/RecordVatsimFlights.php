@@ -43,6 +43,11 @@ class RecordVatsimFlights implements ShouldQueue
     // discarded, per README S1 - mid-flight disconnects don't count as flights.
     private const DISCONNECT_AFTER_MINUTES = 10;
 
+    // No flight averages more than this airport to airport (an airliner in a
+    // strong jetstream is around 650). Anything faster is not one flight
+    // seen from takeoff to landing, so it is not recorded.
+    public const MAX_AVERAGE_GROUNDSPEED_KT = 750;
+
     public function middleware(): array
     {
         return [(new WithoutOverlapping('record-vatsim-flights'))->dontRelease()->expireAfter(120)];
@@ -148,9 +153,18 @@ class RecordVatsimFlights implements ShouldQueue
 
         if ($wasOnGround && $isAirborneNow) {
             // We watched this session transition from on_ground to airborne -
-            // a genuinely observed departure.
+            // a genuinely observed departure, but only counted as one when it
+            // happened at the filed departure field. After landing, a pilot
+            // gets a fresh session with the OLD plan still filed (dep = where
+            // they came from, arr = the field they are now at); taking off
+            // again from there without refiling (circuits, pattern work) and
+            // landing back would otherwise record dep -> arr as a flight of a
+            // few minutes, over and over. Where the departure's position isn't
+            // known, it is counted as before.
             $session->status = 'airborne';
-            $session->departed_at = $now;
+            if (! $this->hasKnownPosition($dep, $airportRecords) || $this->isAtAirport($pilot, $dep, $airportRecords)) {
+                $session->departed_at = $now;
+            }
         } elseif (! $session->exists) {
             // First sighting of this session. If it's already airborne, we
             // never witnessed the actual departure, so departed_at stays null
@@ -486,6 +500,18 @@ class RecordVatsimFlights implements ShouldQueue
             return;
         }
 
+        // A flight that would have averaged faster than any aircraft can was not
+        // one flight from dep to arr (a session that took off somewhere other
+        // than dep). Put anyone on board back down, as for a same-airport flight.
+        $speed = $this->averageGroundspeed($dep, $arr, $session->departed_at, $landedAt, $airportRecords);
+        if ($speed !== null && $speed > self::MAX_AVERAGE_GROUNDSPEED_KT) {
+            $boardingEngine->handleDisconnect($session);
+
+            Log::info("RecordVatsimFlights: skipped {$session->callsign} ({$dep} -> {$arr}) - averaged ".round($speed).' kt');
+
+            return;
+        }
+
         // Keyed on departed_at, not logon_time - logon_time is per VATSIM
         // connection, not per flight plan, so a pilot flying several legs
         // (e.g. an out-and-back) without ever disconnecting keeps the same
@@ -548,6 +574,32 @@ class RecordVatsimFlights implements ShouldQueue
             $airportRecords[$icao]['lat'],
             $airportRecords[$icao]['lon']
         ) <= self::AIRPORT_PROXIMITY_RADIUS_NM;
+    }
+
+    /** @param  array<string, array{lat: float, lon: float}>  $airportRecords */
+    private function hasKnownPosition(?string $icao, array $airportRecords): bool
+    {
+        $record = $icao === null ? null : ($airportRecords[$icao] ?? null);
+
+        // lat=0 AND lon=0 is the "unresolved coordinates" sentinel (see resolveAirport)
+        return $record !== null && ! ((float) $record['lat'] === 0.0 && (float) $record['lon'] === 0.0);
+    }
+
+    /**
+     * Airport to airport, in knots; null where either position or the times are unknown.
+     *
+     * @param  array<string, array{lat: float, lon: float}>  $airportRecords
+     */
+    private function averageGroundspeed(?string $dep, ?string $arr, ?Carbon $departedAt, Carbon $landedAt, array $airportRecords): ?float
+    {
+        if ($departedAt === null || ! $this->hasKnownPosition($dep, $airportRecords) || ! $this->hasKnownPosition($arr, $airportRecords)) {
+            return null;
+        }
+
+        $hours = max(15, $departedAt->diffInSeconds($landedAt, true)) / 3600;
+        $distance = GreatCircle::distanceNm($airportRecords[$dep]['lat'], $airportRecords[$dep]['lon'], $airportRecords[$arr]['lat'], $airportRecords[$arr]['lon']);
+
+        return $distance / $hours;
     }
 
     private function normaliseIcao(?string $icao): ?string

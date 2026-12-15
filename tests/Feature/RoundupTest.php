@@ -138,5 +138,13 @@ class RoundupTest extends TestCase
         $types = $this->getJson(self::URL, ['Authorization' => 'Bearer pax_key'])->assertOk()->json('types');
 
         $this->assertSame(['domestic' => 1, 'inbound' => 1, 'outbound' => 1], array_map(fn ($t) => $t['flights'], $types));
+
+        $data = $this->getJson(self::URL, ['Authorization' => 'Bearer pax_key'])->json();
+        // Both directions as one pair
+        $this->assertSame(['a' => 'NZAA', 'b' => 'YSSY', 'flights' => 2, 'a_to_b' => 1, 'b_to_a' => 1, 'pilots' => 1],
+            array_intersect_key($data['top_route_pairs'][0], array_flip(['a', 'b', 'flights', 'a_to_b', 'b_to_a', 'pilots'])));
+        // Sydney and Melbourne are major; Auckland is not
+        $this->assertSame(['YSSY', 'YMML'], array_column($data['major_airports'], 'icao'));
+        $this->assertSame(['NZAA'], array_column($data['regional_airports'], 'icao'));
     }
 }
