@@ -165,9 +165,19 @@ return [
     // itinerary is marked stranded - see ExpireStrandedPassengers.
     'expiry_days' => 7,
 
-    // How far back to look for recent stranding events at an airport when
-    // dampening that airport's future generation quota.
+    // How far back to look when holding back an airport that keeps failing to
+    // move its passengers on. An airport's share of new passengers is cut by
+    // the fraction of waits there in this window that ended stranded rather
+    // than flying out (floor 10%) - relative to its own volume, so a busy
+    // hub stranding a few of its thousands barely moves. See
+    // GeneratePassengerItineraries::strandingDampening.
     'stranding_dampening_window_days' => 14,
+
+    // Waits that ended well, added to every airport's count above so a few
+    // strandings at a quiet field aren't read as everyone getting stuck -
+    // e.g. 5 stranded and 0 flown out reads as 5 in 25 (80% kept), not 100%
+    // stranded. Raise to forgive small samples more.
+    'stranding_dampening_prior' => 20,
 
     // Minutes before a session's filed departure time that its boarding
     // manifest locks, if it hasn't already locked from starting to taxi

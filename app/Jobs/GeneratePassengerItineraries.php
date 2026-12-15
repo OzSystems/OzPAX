@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\Airport;
 use App\Models\InternationalDestination;
 use App\Models\Passenger;
+use App\Models\PassengerFlightHistory;
 use App\Services\PassengerNamePool;
 use App\Services\TrafficGraphService;
 use App\Support\GreatCircle;
@@ -44,8 +45,8 @@ use Illuminate\Support\Facades\Log;
  *
  * Each of the `daily_generation_target` itineraries is generated one at a
  * time, independently drawing an origin (weighted by 8-week traffic ×
- * config('passengers.origin_tier_chance') for that origin's tier × recent-
- * stranding dampening) before drawing that itinerary's destination. Tier
+ * config('passengers.origin_tier_chance') for that origin's tier × the share
+ * of its recent passengers that didn't get stranded - see strandingDampening) before drawing that itinerary's destination. Tier
  * preference is therefore applied PER ITINERARY, not as an up-front gate on
  * which airports even get to participate - an earlier version rolled one
  * coin flip per origin per run and gave every surviving origin its entire
@@ -131,7 +132,7 @@ class GeneratePassengerItineraries implements ShouldQueue
             return;
         }
 
-        $dampeningWindow = config('passengers.stranding_dampening_window_days');
+        $dampeningByIcao = $this->strandingDampening($now);
         $originTierChance = config('passengers.origin_tier_chance');
 
         // Every eligible origin's per-draw sampling weight (8-week traffic x
@@ -156,12 +157,7 @@ class GeneratePassengerItineraries implements ShouldQueue
                 continue;
             }
 
-            $strandedRecent = Passenger::where('current_icao', $origin->icao)
-                ->where('status', 'stranded')
-                ->where('updated_at', '>=', $now->copy()->subDays($dampeningWindow))
-                ->count();
-
-            $dampening = max(0.1, 1 / (1 + $strandedRecent));
+            $dampening = $dampeningByIcao[$origin->icao] ?? 1.0;
             $tierChance = $originTierChance[$origin->tier] ?? 1.0;
             $weight = (int) round($origin->movements_8w * $tierChance * $dampening * 1000);
 
@@ -250,6 +246,49 @@ class GeneratePassengerItineraries implements ShouldQueue
             $unreachableOrigins,
             Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)->count()
         ));
+    }
+
+    /**
+     * How much to hold back each airport as an origin for failing to move its passengers on, from 1 (not at all)
+     * down to a floor of 0.1. Measured relative to the airport's own volume: of the passengers whose wait there ended
+     * in the last config('passengers.stranding_dampening_window_days') days, the share that were stranded rather than
+     * flying out. A raw count punished the busiest airports most - a hub moving thousands of passengers always strands
+     * a few, and one stranding used to halve its share of new passengers.
+     *
+     * config('passengers.stranding_dampening_prior') waits that ended well are added to every airport, so a handful
+     * of strandings at a quiet field with little else to go on isn't read as everyone getting stuck.
+     *
+     * @return array<string, float> Keyed by icao; an airport with no strandings is absent (1.0).
+     */
+    private function strandingDampening(Carbon $now): array
+    {
+        $since = $now->copy()->subDays(config('passengers.stranding_dampening_window_days'));
+
+        $stranded = Passenger::where('status', 'stranded')
+            ->where('updated_at', '>=', $since)
+            ->select('current_icao', DB::raw('count(*) as cnt'))
+            ->groupBy('current_icao')
+            ->pluck('cnt', 'current_icao');
+
+        if ($stranded->isEmpty()) {
+            return [];
+        }
+
+        $flownOut = PassengerFlightHistory::whereIn('dep', $stranded->keys())
+            ->where('landed_at', '>=', $since)
+            ->select('dep', DB::raw('count(*) as cnt'))
+            ->groupBy('dep')
+            ->pluck('cnt', 'dep');
+
+        $prior = config('passengers.stranding_dampening_prior');
+        $dampening = [];
+
+        foreach ($stranded as $icao => $count) {
+            $share = $count / ($count + (int) ($flownOut[$icao] ?? 0) + $prior);
+            $dampening[$icao] = max(0.1, 1 - $share);
+        }
+
+        return $dampening;
     }
 
     /**
