@@ -26,8 +26,8 @@ use Illuminate\Support\Facades\Log;
  * what counts as a plausible connection) - GeneratePassengerItineraries
  * only ever checks reachability once, at creation, and never revisits it.
  * PassengerBoardingEngine already correctly refuses to ever board such a
- * passenger onto anything real (see discardDeadEndCandidates and
- * discardCandidatesFartherFromDestination), so leaving them "waiting"
+ * passenger onto a connection (a candidate needs a real onward route to
+ * score above 0 - see resolvePreferredCandidate), so leaving them "waiting"
  * for the full expiry window is pointless - if the graph proves the trip
  * can never happen at all, there's no reason to wait for the timer too.
  *

@@ -55,17 +55,20 @@ use Illuminate\Support\Facades\DB;
  * YBCG->YBBN isn't a realistic passenger flight regardless of whether it's
  * flown direct or used as a connection.
  *
- * An edge used to EXTEND a path past its first leg must itself carry at
- * least config('passengers.min_connection_flights') flights over the
- * trailing window (see extendByOneHop) - a leg only ever observed once or
- * twice isn't a connection a passenger could actually expect to catch, it's
- * a one-off. This never applies to a path's first leg (direct 1-hop edges
- * are always accepted regardless of count - a route that's ever been flown
- * at all is a real destination in its own right, not a connection anyone
- * has to plan around), only to the flight someone would need to catch
- * AFTER already arriving somewhere - e.g. YMML->YPAD->YPDN needs YPAD->YPDN
- * specifically to clear the threshold, even though YMML->YPAD does not,
- * while YMML->YPDN flown directly is accepted unconditionally.
+ * Every leg of a CONNECTING path (two or more legs) must carry at least
+ * config('passengers.min_connection_flights') flights over the trailing
+ * window (see extendByOneHop) - a leg only ever observed once or twice
+ * isn't a connection a passenger could actually expect to catch, it's a
+ * one-off. That includes the first leg: e.g. YMML->YPAD->YPDN needs both
+ * YMML->YPAD and YPAD->YPDN to clear the threshold, because the passenger
+ * only reaches YPAD as a connection - exactly the rule
+ * PassengerBoardingEngine applies to the leg it actually boards. A direct
+ * 1-hop path is exempt: YMML->YPDN flown directly is accepted at any count,
+ * since a route that's ever been flown at all is a real destination in its
+ * own right, not a connection anyone has to plan around. (Before, only the
+ * legs after the first were checked, so passengers were generated for
+ * one-stop trips whose first leg the boarding engine would never let them
+ * take, and simply sat until they were stranded.)
  *
 
  * This is the single source of truth for route plausibility, shared by
@@ -93,13 +96,13 @@ class TrafficGraphService
     // be routed to.
     private const UNKNOWN_AERODROME_ICAO = 'ZZZZ';
 
-    private const EDGE_CACHE_KEY = 'traffic-graph:edge-weights:v1';
+    private const EDGE_CACHE_KEY = 'traffic-graph:edge-weights:v2';
 
-    private const MATRIX_CACHE_KEY = 'traffic-graph:widest-path:v1';
+    private const MATRIX_CACHE_KEY = 'traffic-graph:widest-path:v2';
 
-    private const HOP_MATRIX_CACHE_KEY = 'traffic-graph:widest-path-by-hop:v1';
+    private const HOP_MATRIX_CACHE_KEY = 'traffic-graph:widest-path-by-hop:v2';
 
-    private const HOP_ELIGIBLE_CACHE_KEY = 'traffic-graph:hop-eligible-icaos:v1';
+    private const HOP_ELIGIBLE_CACHE_KEY = 'traffic-graph:hop-eligible-icaos:v2';
 
     /** @var array<string, array<string, int>>|null */
     private ?array $edgeWeights = null;
@@ -217,6 +220,44 @@ class TrafficGraphService
     public function widestPathMatrixExcluding(string $exclude): array
     {
         return $this->computeWidestPathMatrix($this->edgeWeights(), $exclude);
+    }
+
+    /**
+     * Widest paths onward from an intermediate stop, for scoring a
+     * connection the boarding engine is about to put a passenger on: once
+     * they're off at the stop, EVERY remaining leg is a connection they have
+     * to catch, so every edge here (the first one out of the stop included)
+     * must clear config('passengers.min_connection_flights'). Paths are
+     * capped at $maxHops legs (whatever's left of the passenger's
+     * config('passengers.max_hops') budget after the leg being boarded), and
+     * $exclude (the airport the passenger is leaving) is never a waypoint -
+     * see widestPathMatrixExcluding.
+     *
+     * @return array<string, array<string, int>>
+     */
+    public function onwardConnectionMatrix(string $exclude, int $maxHops): array
+    {
+        $minConnectionFlights = config('passengers.min_connection_flights');
+        $edges = [];
+
+        foreach ($this->edgeWeights() as $from => $outEdges) {
+            foreach ($outEdges as $to => $weight) {
+                if ($weight >= $minConnectionFlights) {
+                    $edges[$from][$to] = $weight;
+                }
+            }
+        }
+
+        return $this->computeWidestPathMatrix($edges, $exclude, $maxHops);
+    }
+
+    /**
+     * Whether an airport may serve as an intermediate stop at all - at or
+     * above config('passengers.hop_min_tier'), see the class docblock.
+     */
+    public function isHopEligible(string $icao): bool
+    {
+        return isset($this->hopEligibleIcaos()[$icao]);
     }
 
     /**
@@ -371,16 +412,18 @@ class TrafficGraphService
      * $excludeMid, when given, is never used as an intermediate hop (see
      * widestPathMatrixExcluding) - it can still appear as a path's starting
      * node or as a destination, just never as a waypoint in between.
+     * $maxHops overrides config('passengers.max_hops') (see
+     * onwardConnectionMatrix).
      *
      * @param  array<string, array<string, int>>  $edges
      * @return array<string, array<string, int>>
      */
-    private function computeWidestPathMatrix(array $edges, ?string $excludeMid = null): array
+    private function computeWidestPathMatrix(array $edges, ?string $excludeMid = null, ?int $maxHops = null): array
     {
         $dist = $edges;
         $hopEligible = $this->hopEligibleIcaos();
 
-        for ($hop = 2; $hop <= config('passengers.max_hops'); $hop++) {
+        for ($hop = 2; $hop <= ($maxHops ?? config('passengers.max_hops')); $hop++) {
             $dist = $this->extendByOneHop($dist, $edges, $hopEligible, $excludeMid);
         }
 
@@ -424,15 +467,12 @@ class TrafficGraphService
      * though it remains valid as $dist's own starting node or as a final
      * destination.
      *
-     * $midToJ (the edge actually being added to extend the path) must also
-     * clear config('passengers.min_connection_flights') - see class
-     * docblock. This is checked only on the newly-extending edge, never on
-     * $viaMid (the path so far): $viaMid is either a raw 1-hop edge (exempt,
-     * it's the path's first/direct leg) or was itself already required to
-     * clear the threshold in a previous call to this method, so a single
-     * check here is sufficient to enforce it across the whole path by
-     * induction - every edge except the very first is guaranteed to have
-     * passed through this exact check at the hop where it was added.
+     * Both $viaMid (the path so far) and $midToJ (the edge being added)
+     * must clear config('passengers.min_connection_flights') - see class
+     * docblock. $viaMid is a widest-path value, the weakest edge on the
+     * path so far, so checking it covers every earlier edge at once,
+     * including the first leg, which stops being a direct flight the moment
+     * a connection is added after it.
      *
      * @param  array<string, array<string, int>>  $dist
      * @param  array<string, array<string, int>>  $edges
@@ -456,7 +496,7 @@ class TrafficGraphService
 
                 $viaMid = $viaMidRow[$mid] ?? 0;
 
-                if ($viaMid <= 0) {
+                if ($viaMid <= 0 || $viaMid < $minConnectionFlights) {
                     continue;
                 }
 

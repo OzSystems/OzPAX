@@ -33,6 +33,15 @@ use Illuminate\Support\Facades\DB;
  */
 class PassengerBoardingEngine
 {
+    /**
+     * onwardConnectionMatrix results for the boarding lock in progress,
+     * keyed by hops left - every waiting passenger in one lock shares a
+     * current airport, so only the hop budget differs between them.
+     *
+     * @var array<int, array<string, array<string, int>>>
+     */
+    private array $onwardMatrices = [];
+
     public function __construct(
         private readonly TrafficGraphService $trafficGraph,
         private readonly PassengerNamePool $namePool,
@@ -87,9 +96,10 @@ class PassengerBoardingEngine
         $candidates = $this->buildCandidatePool($session, $reroutedDep, $reroutedArr, $router, $airportRecords);
 
         // Every waiting passenger here shares the same current_icao
-        // ($reroutedDep), so this is computed once for the whole batch
-        // rather than per passenger - see resolvePreferredCandidate.
-        $graphExcludingOrigin = $this->trafficGraph->widestPathMatrixExcluding($reroutedDep);
+        // ($reroutedDep), so onward scores are computed once per hop budget
+        // for the whole batch rather than per passenger - see
+        // resolvePreferredCandidate.
+        $this->onwardMatrices = [];
         $internationalIcaos = InternationalDestination::pluck('icao')->flip()->all();
         $airportTiers = Airport::pluck('tier', 'icao');
 
@@ -109,7 +119,7 @@ class PassengerBoardingEngine
         $connections = new Collection;
 
         foreach ($waiting as $passenger) {
-            $pick = $this->resolvePreferredCandidate($passenger, $candidates, $graphExcludingOrigin, $internationalIcaos, $airportTiers, $legsTakenByPassenger);
+            $pick = $this->resolvePreferredCandidate($passenger, $candidates, $internationalIcaos, $airportTiers, $legsTakenByPassenger);
 
             if ($pick === null || $pick['session_id'] !== $session->id) {
                 continue;
@@ -210,9 +220,10 @@ class PassengerBoardingEngine
      * weakest link) and take the highest; ties break on the lowest airport
      * tier among the tied candidates.
      *
-     * Scoring uses $graphExcludingOrigin (widest path with the passenger's
-     * own current airport barred from being an intermediate hop) rather
-     * than the plain graph - otherwise a candidate that flies out to a
+     * Scoring uses onwardConnectionMatrix (widest path made only of legs
+     * that clear min_connection_flights, with the passenger's own current
+     * airport barred from being an intermediate hop) rather than the plain
+     * graph - otherwise a candidate that flies out to a
      * quiet spoke with one strong edge straight back to the current airport
      * scores exactly as well as the current airport itself for reaching
      * anywhere, since the graph can always "get back" for free.
@@ -231,13 +242,13 @@ class PassengerBoardingEngine
      * connection to Sydney "proves" a route toward nearly anywhere on
      * paper even though flying there first is a pure detour.
      *
-     * Once no candidate is left standing after that gate, the tier
-     * tie-break only fires among candidates with real historical evidence,
-     * or - if every survivor still scores 0 - only when the destination is
-     * entirely unreachable from the current airport via any route at all;
-     * otherwise this returns null and the passenger simply keeps waiting
-     * rather than taking an ungrounded "go to the biggest hub" guess. See
-     * plan §4a.
+     * A candidate only wins with real historical evidence of a way on to
+     * the destination: if every survivor scores 0, this returns null and
+     * the passenger keeps waiting. There used to be a last resort here that
+     * boarded them toward the biggest hub on offer when no route was known
+     * at all, but that set passengers down at stops no route runs through -
+     * and ExpireStrandedPassengers strands anyone whose destination is
+     * unreachable anyway.
      *
      * A candidate landing at a curated international_destinations hub is
      * additionally barred outright unless it's the passenger's exact
@@ -266,27 +277,40 @@ class PassengerBoardingEngine
      * (edgeWeights(), a direct 1-hop count) rather than the widest-path
      * score, which could reflect an indirect route entirely.
      *
-     * A passenger who has already taken config('passengers.max_hops') real
-     * flights on this itinerary never boards another connection, no matter
-     * how strong - only an exact-terminus match (rule 1) can still fire.
-     * Without this, max_hops only bounds each individual boarding decision's
-     * GRAPH search depth, not the passenger's cumulative real-world flight
-     * count - a passenger who keeps finding a real (but wrong-direction)
-     * connection at every stop could otherwise ride an unbounded number of
-     * actual flights, since no single decision plans further than one hop
-     * ahead. A passenger stuck here simply keeps waiting until either a
+     * A connection always means at least one more flight after it, so a
+     * passenger only boards one while that still fits within
+     * config('passengers.max_hops') real flights on this itinerary - with
+     * the default of 3, someone on their third flight must be on a flight to
+     * their destination (rule 1). The candidate's onward score is likewise
+     * capped to the flights left after this one (see onwardConnectionMatrix),
+     * so a candidate is never chosen on the strength of a route the passenger
+     * would run out of flights to finish. Without this, max_hops only
+     * bounded each individual boarding decision's GRAPH search depth, not
+     * the passenger's cumulative real-world flight count - a passenger who
+     * keeps finding a real (but wrong-direction) connection at every stop
+     * could otherwise ride an unbounded number of actual flights, since no
+     * single decision plans further than one hop ahead.
+     *
+     * A candidate's arrival must also qualify as an intermediate stop in its
+     * own right, by the same rules the traffic graph uses to build routes
+     * (see TrafficGraphService): it must be at or above
+     * config('passengers.hop_min_tier'), the leg being boarded must clear
+     * config('passengers.min_connection_flights') (discardWeakConnections),
+     * and so must every leg onward from it (onwardConnectionMatrix) -
+     * otherwise passengers were set down at quiet strips, or sent toward a
+     * destination over a leg that's been flown once or twice, which the
+     * graph would never have planned. A passenger stuck here simply keeps waiting until either a
      * direct flight to their destination appears or they expire (see
      * ExpireStrandedPassengers) - the same fallback that already covers any
      * other unreachable-destination case.
      *
      * @param  array<int, array{session_id: int, arr: string}>  $candidates
-     * @param  array<string, array<string, int>>  $graphExcludingOrigin  widestPathMatrixExcluding($passenger->current_icao) - shared across a whole boarding-lock batch, see handleBoardingLock.
      * @param  array<string, true>  $internationalIcaos
      * @param  Collection<string, int>  $airportTiers
      * @param  Collection<string, int>  $legsTakenByPassenger  keyed by passenger_id - shared across a whole boarding-lock batch, see handleBoardingLock.
      * @return array{session_id: int, arr: string, is_terminus: bool}|null
      */
-    private function resolvePreferredCandidate(Passenger $passenger, array $candidates, array $graphExcludingOrigin, array $internationalIcaos, $airportTiers, $legsTakenByPassenger): ?array
+    private function resolvePreferredCandidate(Passenger $passenger, array $candidates, array $internationalIcaos, $airportTiers, $legsTakenByPassenger): ?array
     {
         if ($candidates === []) {
             return null;
@@ -298,7 +322,10 @@ class PassengerBoardingEngine
             }
         }
 
-        if (($legsTakenByPassenger[$passenger->id] ?? 0) >= config('passengers.max_hops')) {
+        // Flights left after this one, if this one is a connection.
+        $hopsLeft = config('passengers.max_hops') - ($legsTakenByPassenger[$passenger->id] ?? 0) - 1;
+
+        if ($hopsLeft < 1) {
             return null;
         }
 
@@ -313,6 +340,8 @@ class PassengerBoardingEngine
         $candidates = array_values(array_filter(
             $candidates,
             fn (array $candidate) => ! isset($internationalIcaos[$candidate['arr']])
+                && $candidate['arr'] !== $passenger->current_icao
+                && $this->trafficGraph->isHopEligible($candidate['arr'])
         ));
 
         if ($candidates === []) {
@@ -331,11 +360,12 @@ class PassengerBoardingEngine
             return null;
         }
 
+        $onward = $this->onwardMatrices[$hopsLeft] ??= $this->trafficGraph->onwardConnectionMatrix($passenger->current_icao, $hopsLeft);
         $best = [];
         $bestScore = -1;
 
         foreach ($candidates as $candidate) {
-            $score = $graphExcludingOrigin[$candidate['arr']][$passenger->destination_icao] ?? 0;
+            $score = $onward[$candidate['arr']][$passenger->destination_icao] ?? 0;
 
             if ($score > $bestScore) {
                 $best = [$candidate];
@@ -346,25 +376,7 @@ class PassengerBoardingEngine
         }
 
         if ($bestScore <= 0) {
-            // None of tonight's (already distance-filtered) ground
-            // candidates offer any real historical progress toward the
-            // destination. Only fall back to "just go to the biggest hub
-            // available" when the destination is entirely unreachable from
-            // here via any route at all - if a real path DOES exist from
-            // the current airport (just not through what's on the ground
-            // right now), wait for a matching opportunity instead of
-            // taking an ungrounded guess (see plan §4a - this is what let
-            // passengers board flights like YMML->PHNL with zero
-            // historical YMML->PHNL traffic at all).
-            if (($graphExcludingOrigin[$passenger->current_icao][$passenger->destination_icao] ?? 0) > 0) {
-                return null;
-            }
-
-            $best = $this->discardDeadEndCandidates($passenger, $best);
-
-            if ($best === []) {
-                return null;
-            }
+            return null;
         }
 
         if (count($best) === 1) {
@@ -386,11 +398,7 @@ class PassengerBoardingEngine
      * hub's entire reach and scores as if it were a real connection (e.g. a
      * passenger bound for LA getting boarded onto a Hobart flight, since
      * Hobart's genuine link to Sydney "proves" a route toward almost
-     * anywhere on paper - flying there first is still a pure detour), and
-     * in the last-resort case (zero real evidence anywhere) "just go to
-     * the biggest hub" could otherwise send a passenger clear across the
-     * network onto a busy Tier 1 airport no nearer their real (often
-     * small/remote) destination at all. A candidate whose airport
+     * anywhere on paper - flying there first is still a pure detour). A candidate whose airport
      * coordinates aren't on record is kept rather than dropped, since
      * "unknown" isn't evidence of being farther away.
      *
@@ -432,7 +440,7 @@ class PassengerBoardingEngine
      * TrafficGraphService) - a leg only ever observed a handful of times
      * isn't a connection a passenger could actually expect to catch.
      * Without this, scoring only ever looked at the candidate's onward
-     * prospects (graphExcludingOrigin), never the strength of the leg
+     * prospects, never the strength of the leg
      * actually being boarded - e.g. a passenger sitting at YPAD could board
      * a YPAD->YAYE flight purely because YAYE happens to score well toward
      * the destination, even with zero YPAD->YAYE flights on record.
@@ -463,38 +471,6 @@ class PassengerBoardingEngine
         }
 
         return GreatCircle::distanceNm((float) $from->lat, (float) $from->lon, (float) $destination->lat, (float) $destination->lon);
-    }
-
-    /**
-     * Applied only within the last-resort branch (bestScore <= 0, no known
-     * route to the destination from anywhere - see resolvePreferredCandidate)
-     * - a candidate whose ONLY recorded edge in the entire network is the
-     * very leg that brought the passenger to their current airport is a
-     * proven dead end, not merely an unproven guess: there is no recorded
-     * way to ever move on from there. Being geographically closer to the
-     * destination (see discardCandidatesFartherFromDestination) means
-     * nothing if the passenger can never leave again once they arrive -
-     * e.g. a flight carrying dozens of passengers to a strip with exactly
-     * one flight ever recorded (the one they're on), purely because that
-     * strip happens to sit closer to their real destinations than their
-     * current airport does.
-     *
-     * @param  array<int, array{session_id: int, arr: string}>  $candidates
-     * @return array<int, array{session_id: int, arr: string}>
-     */
-    private function discardDeadEndCandidates(Passenger $passenger, array $candidates): array
-    {
-        $edgeWeights = $this->trafficGraph->edgeWeights();
-
-        return array_values(array_filter($candidates, function (array $candidate) use ($edgeWeights, $passenger) {
-            foreach ($edgeWeights[$candidate['arr']] ?? [] as $icao => $weight) {
-                if ($icao !== $passenger->current_icao && $weight > 0) {
-                    return true;
-                }
-            }
-
-            return false;
-        }));
     }
 
     /**

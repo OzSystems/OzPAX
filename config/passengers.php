@@ -33,15 +33,13 @@ return [
     // needs to be blanket-excluded just for being Tier 4.
     'hop_min_tier' => 4,
 
-    // A leg used to EXTEND a path past its first hop must have carried at
-    // least this many flights over the trailing window to count as a real
-    // connection (see TrafficGraphService::extendByOneHop) - a leg only
+    // Every leg of a connecting route must have carried at least this many
+    // flights over the trailing window (see TrafficGraphService::extendByOneHop
+    // and PassengerBoardingEngine::resolvePreferredCandidate) - a leg only
     // ever observed once or twice isn't a connection a passenger could
-    // actually expect to catch, it's a one-off. Never applied to a path's
-    // first/direct leg (see TrafficGraphService's class docblock) - e.g.
-    // YMML->YPAD->YPDN needs YPAD->YPDN specifically to clear this bar even
-    // though YMML->YPAD does not, while YMML->YPDN flown directly is always
-    // accepted regardless of count.
+    // actually expect to catch, it's a one-off. e.g. YMML->YPAD->YPDN needs
+    // both YMML->YPAD and YPAD->YPDN to clear this bar, while YMML->YPDN
+    // flown directly is always accepted regardless of count.
     'min_connection_flights' => 10,
 
     // When a passenger's current airport and destination have this many or
