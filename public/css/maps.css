@@ -1,0 +1,515 @@
+/*
+ * Shared look for every map page (live, history, last 8 weeks, heatmap): the
+ * night-sky shell, the frosted panels floating over the map, the nav bar and
+ * Mapbox's own popups. Each page's view only adds what's particular to it.
+ */
+
+:root {
+    --map-bg: #050b16;
+    --glass: rgba(9, 18, 34, 0.72);
+    --glass-strong: rgba(9, 18, 34, 0.86);
+    --glass-edge: rgba(148, 197, 255, 0.14);
+    --ink: #e6f0fb;
+    --text: #c3d3e6;
+    --muted: #8aa1ba;
+    --faint: #5c7591;
+    --rule: rgba(148, 197, 255, 0.12);
+    --sky: #38bdf8;
+    --sky-deep: #0a6cb8;
+    --amber: #fbbf24;
+    --sans: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --shadow: 0 12px 40px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+    color-scheme: dark;
+}
+
+html, body {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    background: var(--map-bg);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+}
+
+#map {
+    position: fixed;
+    inset: 0;
+}
+
+/* ---- Frosted panels ---- */
+
+.glass,
+#stats,
+#travelled-panel,
+#passenger-panel {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    backdrop-filter: blur(16px) saturate(150%);
+    border: 1px solid var(--glass-edge);
+    border-radius: 16px;
+    box-shadow: var(--shadow);
+    color: var(--text);
+    font: 13px/1.5 var(--sans);
+}
+
+#stats {
+    position: fixed;
+    top: 76px;
+    left: 16px;
+    z-index: 2;
+    width: 250px;
+    padding: 14px 16px;
+    max-height: calc(100vh - 92px);
+    overflow-y: auto;
+    animation: panel-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes panel-in {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: none; }
+}
+
+.heading,
+#stats .heading {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--muted);
+    margin: 14px 0 6px;
+}
+
+#stats > .heading:first-child,
+#stats > :first-child .heading:first-child {
+    margin-top: 0;
+}
+
+#stats .heading a {
+    color: var(--sky);
+    text-decoration: none;
+}
+
+#stats .heading a:hover {
+    color: var(--ink);
+}
+
+/* Shared by panels and popups (Mapbox renders popups outside every panel). */
+.row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    line-height: 1.75;
+}
+
+.row .counts,
+.num {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.row.indent {
+    padding-left: 12px;
+    color: var(--muted);
+}
+
+.block + .block {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--rule);
+}
+
+a.icao,
+#stats a.icao {
+    color: var(--ink);
+    font-weight: 600;
+    text-decoration: none;
+    letter-spacing: 0.02em;
+}
+
+a.icao:hover {
+    color: var(--sky);
+}
+
+/* Headline counters at the top of a panel */
+.tiles {
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.tile {
+    background: rgba(56, 189, 248, 0.07);
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    padding: 8px 10px;
+}
+
+.tile .value {
+    display: block;
+    color: var(--ink);
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+
+.tile .label {
+    display: block;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+/* Ranked lists: a faint bar behind each row shows its share of the top one */
+.bar-row {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 3px 8px;
+    margin: 0 -8px;
+    border-radius: 7px;
+    line-height: 1.6;
+    isolation: isolate;
+}
+
+.bar-row::before {
+    content: '';
+    position: absolute;
+    inset: 2px auto 2px 0;
+    width: var(--share, 0%);
+    border-radius: 7px;
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.2), rgba(56, 189, 248, 0.05));
+    z-index: -1;
+}
+
+.bar-row:hover {
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.rank {
+    display: inline-block;
+    min-width: 18px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+}
+
+.dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: 1px;
+    box-shadow: 0 0 8px currentColor;
+}
+
+/* Compact tables (history pages' top airports) */
+table.top-airports {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0 2px;
+    font-variant-numeric: tabular-nums;
+}
+
+table.top-airports th {
+    color: var(--faint);
+    font-weight: 600;
+    font-size: 10.5px;
+    text-align: right;
+    padding: 0 0 4px;
+}
+
+table.top-airports td {
+    color: var(--muted);
+    text-align: right;
+    line-height: 1.75;
+    white-space: nowrap;
+}
+
+table.top-airports th:first-child,
+table.top-airports td:first-child {
+    text-align: left;
+}
+
+table.top-airports tr:hover td {
+    color: var(--ink);
+}
+
+/* ---- Top bar ---- */
+
+#map-nav {
+    position: fixed;
+    top: 16px;
+    left: 16px;
+    right: 16px;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    pointer-events: none;
+}
+
+#map-nav > * {
+    pointer-events: auto;
+}
+
+#map-nav .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 6px 14px 6px 6px;
+    border-radius: 999px;
+    color: var(--ink);
+    text-decoration: none;
+    font: 700 17px/1 var(--sans);
+    letter-spacing: -0.02em;
+}
+
+#map-nav .brand span {
+    color: var(--sky);
+}
+
+#map-nav .brand .mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #1ea7ff, #0a6cb8);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 0 18px rgba(30, 167, 255, 0.45);
+}
+
+#map-nav .brand .mark svg {
+    width: 17px;
+    height: 17px;
+    fill: #fff;
+}
+
+#map-nav .links {
+    display: flex;
+    gap: 2px;
+    padding: 4px;
+    border-radius: 999px;
+    margin: 0 auto;
+    font: 600 13px/1 var(--sans);
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+#map-nav .account {
+    display: flex;
+    gap: 2px;
+    padding: 4px;
+    border-radius: 999px;
+    font: 600 13px/1 var(--sans);
+}
+
+#map-nav .links a,
+#map-nav .account a {
+    color: var(--muted);
+    text-decoration: none;
+    padding: 8px 14px;
+    border-radius: 999px;
+    white-space: nowrap;
+    transition: color 0.15s, background 0.15s;
+}
+
+#map-nav .links a:hover,
+#map-nav .account a:hover {
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+#map-nav .links a.active {
+    color: #04223a;
+    background: linear-gradient(135deg, #7dd3fc, #38bdf8);
+    box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+}
+
+#map-nav .live-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #4ade80;
+    margin-right: 7px;
+    vertical-align: 1px;
+    box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.6);
+    animation: live-pulse 2s infinite;
+}
+
+@keyframes live-pulse {
+    0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.55); }
+    70% { box-shadow: 0 0 0 7px rgba(74, 222, 128, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0); }
+}
+
+/* ---- Mapbox popups and controls, dressed to match ---- */
+
+.mapboxgl-popup {
+    max-width: 320px !important;
+}
+
+.mapboxgl-popup-content {
+    background: var(--glass-strong);
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    backdrop-filter: blur(16px) saturate(150%);
+    border: 1px solid var(--glass-edge);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    color: var(--text);
+    font: 13px/1.5 var(--sans);
+    padding: 14px 16px 12px;
+    max-height: 60vh;
+    overflow-y: auto;
+}
+
+.mapboxgl-popup-content strong {
+    color: var(--ink);
+}
+
+.mapboxgl-popup-content .popup-title {
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    padding-right: 16px;
+}
+
+.mapboxgl-popup-content .popup-sub {
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+.mapboxgl-popup-anchor-top .mapboxgl-popup-tip,
+.mapboxgl-popup-anchor-top-left .mapboxgl-popup-tip,
+.mapboxgl-popup-anchor-top-right .mapboxgl-popup-tip {
+    border-bottom-color: var(--glass-strong);
+}
+
+.mapboxgl-popup-anchor-bottom .mapboxgl-popup-tip,
+.mapboxgl-popup-anchor-bottom-left .mapboxgl-popup-tip,
+.mapboxgl-popup-anchor-bottom-right .mapboxgl-popup-tip {
+    border-top-color: var(--glass-strong);
+}
+
+.mapboxgl-popup-anchor-left .mapboxgl-popup-tip {
+    border-right-color: var(--glass-strong);
+}
+
+.mapboxgl-popup-anchor-right .mapboxgl-popup-tip {
+    border-left-color: var(--glass-strong);
+}
+
+.mapboxgl-popup-close-button {
+    color: var(--muted);
+    font-size: 18px;
+    padding: 4px 8px;
+    border-radius: 0 14px 0 8px;
+}
+
+.mapboxgl-popup-close-button:hover {
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.mapboxgl-ctrl-top-right {
+    top: 64px;
+}
+
+.mapboxgl-ctrl-group {
+    background: var(--glass) !important;
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+    border: 1px solid var(--glass-edge);
+    border-radius: 12px !important;
+    box-shadow: var(--shadow) !important;
+    overflow: hidden;
+}
+
+.mapboxgl-ctrl-group button + button {
+    border-top-color: var(--rule) !important;
+}
+
+.mapboxgl-ctrl-group button .mapboxgl-ctrl-icon {
+    filter: invert(1) brightness(0.85);
+}
+
+.mapboxgl-ctrl-group button:hover {
+    background: rgba(255, 255, 255, 0.06) !important;
+}
+
+.mapboxgl-ctrl-attrib {
+    background: rgba(5, 11, 22, 0.6) !important;
+}
+
+.mapboxgl-ctrl-attrib a {
+    color: var(--faint) !important;
+}
+
+/* ---- Thin scrollbars inside panels ---- */
+
+#stats, #travelled-panel, #passenger-panel, .mapboxgl-popup-content {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 197, 255, 0.25) transparent;
+}
+
+/* ---- Small screens: the nav scrolls, panels shrink to the bottom ---- */
+
+@media (max-width: 720px) {
+    #map-nav {
+        top: 10px;
+        left: 10px;
+        right: 10px;
+        gap: 8px;
+    }
+
+    #map-nav .brand {
+        padding-right: 6px;
+    }
+
+    #map-nav .brand .word {
+        display: none;
+    }
+
+    #map-nav .account {
+        display: none;
+    }
+
+    #stats {
+        top: auto;
+        bottom: 10px;
+        left: 10px;
+        right: 10px;
+        width: auto;
+        max-height: 34vh;
+    }
+
+    .mapboxgl-ctrl-top-right {
+        top: 58px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
+/* A ranked table row with its share drawn as a bar across the row */
+tr.bar-tr {
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.16), rgba(56, 189, 248, 0.04) var(--share, 0%), transparent var(--share, 0%));
+}
+
+tr.bar-tr td:first-child {
+    padding-left: 4px;
+}

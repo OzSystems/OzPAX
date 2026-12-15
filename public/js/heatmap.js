@@ -1,4 +1,7 @@
-import { createMap, emptyCollection, addAirportsLayer, addFirBoundariesLayer, fetchJson, DEPARTURE_COLOR, ARRIVAL_COLOR, legendDot } from './map-base.js';
+import {
+    createMap, emptyCollection, addAirportsLayer, addFirBoundariesLayer, fetchJson,
+    DEPARTURE_COLOR, ARRIVAL_COLOR, legendDot, popupSection, popupTitle, arcCollection,
+} from './map-base.js';
 
 const RANGE_URLS = {
     all: { airports: '/flights/past/airports', routes: '/flights/past/routes' },
@@ -98,22 +101,27 @@ function routesForAirport(icao) {
 }
 
 function routePopupHtml(p) {
-    let html = `<strong>${p.airport_a} ↔ ${p.airport_b}</strong><br>`
-        + `${legendDot(DEPARTURE_COLOR)}${p.airport_a} → ${p.airport_b}: ${p.a_to_b}<br>`
-        + `${legendDot(ARRIVAL_COLOR)}${p.airport_b} → ${p.airport_a}: ${p.b_to_a}`;
+    const reroutes = typeof p.reroutes === 'string' ? JSON.parse(p.reroutes) : (p.reroutes ?? []);
+    let html = popupTitle(`${p.airport_a} ↔ ${p.airport_b}`, `${(p.a_to_b + p.b_to_a).toLocaleString()} flights`)
+        + popupSection('Each way', ''
+            + `<div class="row"><span>${legendDot(DEPARTURE_COLOR)}${p.airport_a} → ${p.airport_b}</span><span class="num">${p.a_to_b}</span></div>`
+            + `<div class="row"><span>${legendDot(ARRIVAL_COLOR)}${p.airport_b} → ${p.airport_a}</span><span class="num">${p.b_to_a}</span></div>`);
 
-    if (p.reroutes && p.reroutes.length > 0) {
-        html += '<br><br>Includes flights originally filed as:';
-        for (const r of p.reroutes) {
-            html += `<br>${r.a} ↔ ${r.b}: ${r.count}`;
-        }
+    if (reroutes.length > 0) {
+        html += popupSection('Includes flights filed as', reroutes
+            .map((r) => `<div class="row"><span>${r.a} ↔ ${r.b}</span><span class="num">${r.count}</span></div>`)
+            .join(''));
     }
 
     return html;
 }
 
 function airportPopupHtml(p) {
-    return `<strong>${p.icao}</strong> — ${p.name}<br>Departures: ${p.departures}<br>Arrivals: ${p.arrivals}<br>Total: ${p.total}`;
+    return popupTitle(p.icao, p.name)
+        + popupSection('Flights', ''
+            + `<div class="row"><span>${legendDot(DEPARTURE_COLOR)}Departures</span><span class="num">${p.departures}</span></div>`
+            + `<div class="row"><span>${legendDot(ARRIVAL_COLOR)}Arrivals</span><span class="num">${p.arrivals}</span></div>`
+            + `<div class="row"><strong>Total</strong><strong class="num">${p.total}</strong></div>`);
 }
 
 function maxCount() {
@@ -128,11 +136,12 @@ function flyToAirport(icao) {
     const feature = airportsData.features.find((f) => f.properties.icao === icao);
     if (!feature) return;
 
-    map.flyTo({ center: feature.geometry.coordinates, zoom: 8 });
+    map.flyTo({ center: feature.geometry.coordinates, zoom: Math.max(map.getZoom(), 6.5), duration: 1400, essential: true });
 }
 
 function flyToRoute(feature) {
-    const [a, b] = feature.geometry.coordinates;
+    const points = feature.geometry.coordinates;
+    const [a, b] = [points[0], points.at(-1)];
     map.fitBounds([a, b], { padding: 120, maxZoom: 8, duration: 800 });
 }
 
@@ -143,7 +152,7 @@ function selectAirport(icao) {
         'case', ['==', ['get', 'icao'], icao], 3, 1,
     ]);
     map.setPaintProperty('airports-circles', 'circle-stroke-color', [
-        'case', ['==', ['get', 'icao'], icao], '#ffffff', '#0c2a43',
+        'case', ['==', ['get', 'icao'], icao], '#ffffff', 'rgba(255, 255, 255, 0.35)',
     ]);
 
     renderStats();
@@ -153,7 +162,7 @@ function clearSelection() {
     selectedIcao = null;
 
     map.setPaintProperty('airports-circles', 'circle-stroke-width', 1);
-    map.setPaintProperty('airports-circles', 'circle-stroke-color', '#0c2a43');
+    map.setPaintProperty('airports-circles', 'circle-stroke-color', 'rgba(255, 255, 255, 0.35)');
 
     renderStats();
 }
@@ -333,8 +342,11 @@ map.on('load', async () => {
         map.setPaintProperty('airports-circles', 'circle-color', heatColorExpression('total', airportMax));
         map.setPaintProperty('airports-circles', 'circle-radius', widthExpression('total', airportMax, [[0, 3], [0.3, 6], [0.6, 10], [1, 16]]));
         map.setPaintProperty('airports-circles', 'circle-opacity', widthExpression('total', airportMax, [[0, 0.5], [0.3, 0.7], [0.6, 0.85], [1, 1]]));
+        map.setPaintProperty('airports-glow', 'circle-color', heatColorExpression('total', airportMax));
+        map.setPaintProperty('airports-glow', 'circle-radius', widthExpression('total', airportMax, [[0, 6], [0.3, 12], [0.6, 20], [1, 34]]));
+        map.setPaintProperty('airports-glow', 'circle-opacity', widthExpression('total', airportMax, [[0, 0.06], [0.3, 0.12], [0.6, 0.2], [1, 0.3]]));
 
-        map.getSource('heatmap-routes')?.setData(routesData);
+        map.getSource('heatmap-routes')?.setData(arcCollection(routesData));
         map.getSource('airports')?.setData(airportsData);
 
         renderStats();

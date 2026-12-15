@@ -1,6 +1,6 @@
 import {
     createMap, emptyCollection, addAirportsLayer, addFirBoundariesLayer, fetchJson,
-    DEPARTURE_COLOR, ARRIVAL_COLOR, legendDot, popupSection,
+    DEPARTURE_COLOR, ARRIVAL_COLOR, legendDot, popupSection, popupTitle, greatCircleArc,
     TIER_COLOR_HEX, TIER_COLORS, TIER_RADIUS_EXPRESSION, attachLatProperty,
 } from './map-base.js';
 
@@ -12,34 +12,60 @@ const passengerDetailUrl = (id) => `/flights/live/passengers/${id}`;
 const POLL_MS = 20_000; // VATSIM datafeed is cached server-side for 15s
 const TRAVELLED_PANEL_MINIMIZED_KEY = 'ozpax-travelled-panel-minimized';
 
+// Between polls each aircraft is moved on along its heading at its
+// groundspeed, so the map is alive rather than jumping every 20 seconds.
+// Never projected further than this past its last real position, so a
+// stalled feed doesn't send aircraft wandering off on their own.
+const GLIDE_TICK_MS = 250;
+const GLIDE_MAX_SECONDS = 45;
+
 const map = createMap('map');
 
 let flightsData = emptyCollection(); // airborne only - what's actually drawn as map icons
 let groundFlights = []; // on-the-ground sessions, surfaced only via airport popups
 let airportsData = emptyCollection();
 let selection = null; // { type: 'airport', icao } | { type: 'aircraft', callsign }
+let polledAt = performance.now();
+let polledFlights = []; // the last poll's airborne features, the glide's starting points
 
 // Blue family, deliberately outside the tier palette's red/orange/yellow/
 // green/slate-gray spectrum (TIER_COLOR_HEX in map-base.js) - airports are
 // always a warm-to-neutral tier color, aircraft are always blue, so the two
 // are never confusable by color alone even before shape is considered.
 // Three shades within that family carry the three states an airborne icon
-// can be in: a deep blue for carrying passengers, a light blue for tracked-
-// but-empty, and a pale blue for untracked (see live-flights-symbols'
+// can be in: a bright sky blue for carrying passengers, a softer blue for
+// tracked-but-empty, and a dim slate for untracked (see live-flights-symbols'
 // icon-image expression - only a connected_on_ground session can ever have
 // boarded passengers, so "loaded" and "untracked" are mutually exclusive).
-const TRACKED_LOADED_COLOR = '#1d4ed8';
-const TRACKED_EMPTY_COLOR = '#38bdf8';
-const UNTRACKED_COLOR = '#93c5fd';
+const TRACKED_LOADED_COLOR = '#7dd3fc';
+const TRACKED_EMPTY_COLOR = '#3b82f6';
+const UNTRACKED_COLOR = '#64748b';
 
-// Small aircraft glyph drawn at runtime so no binary asset file is needed.
+// Names come from an outside source (randomuser.me): never put them into the page as markup.
+function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function fmt(n) {
+    return Number(n ?? 0).toLocaleString();
+}
+
+// A top-down airliner, drawn at runtime so no binary asset is needed, with a
+// soft glow of its own colour so aircraft read as lights against the night.
 function loadAircraftIcon(fillColor) {
     const svg = `
-        <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-            <path d="M16 1 L20 13 L30 18 L20 19 L21 27 L26 30 L16 28 L6 30 L11 27 L12 19 L2 18 L12 13 Z"
-                  fill="${fillColor}" stroke="#0c2a43" stroke-width="1"/>
+        <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+            <defs>
+                <filter id="g" x="-50%" y="-50%" width="200%" height="200%">
+                    <feGaussianBlur stdDeviation="2.4"/>
+                </filter>
+            </defs>
+            <path id="p" d="M32 5c1.9 0 3.2 2.4 3.2 5.6V25l21.8 11.6v4.2l-21.8-6.3-.6 14 6.6 4.8v3.4L32 54.4l-9.2 2.3v-3.4l6.6-4.8-.6-14-21.8 6.3v-4.2L28.8 25V10.6C28.8 7.4 30.1 5 32 5z"
+                  fill="${fillColor}" opacity="0.55" filter="url(#g)"/>
+            <path d="M32 5c1.9 0 3.2 2.4 3.2 5.6V25l21.8 11.6v4.2l-21.8-6.3-.6 14 6.6 4.8v3.4L32 54.4l-9.2 2.3v-3.4l6.6-4.8-.6-14-21.8 6.3v-4.2L28.8 25V10.6C28.8 7.4 30.1 5 32 5z"
+                  fill="${fillColor}" stroke="#04101f" stroke-width="1.4" stroke-linejoin="round"/>
         </svg>`;
-    const img = new Image(32, 32);
+    const img = new Image(64, 64);
     return new Promise((resolve) => {
         img.onload = () => resolve(img);
         img.src = `data:image/svg+xml;base64,${btoa(svg)}`;
@@ -71,17 +97,10 @@ function airportCoords(icao) {
     return airportsData.features.find((f) => f.properties.icao === icao)?.geometry.coordinates ?? null;
 }
 
-// Shifts b's longitude by a multiple of 360 so it's within 180deg of a's.
-// Mapbox GL draws LineStrings using the raw longitudes given, so a route
-// crossing the antimeridian (e.g. lon 179 to lon -179) would otherwise be
-// drawn the "long way" around - stretching across the entire map.
-function unwrapAntimeridian([lngA, latA], [lngB, latB]) {
-    lngB -= Math.round((lngB - lngA) / 360) * 360;
-    return [[lngA, latA], [lngB, latB]];
-}
-
-function line(a, b, kind) {
-    return { type: 'Feature', geometry: { type: 'LineString', coordinates: unwrapAntimeridian(a, b) }, properties: { kind } };
+// One leg of a selection's links, drawn as a great-circle arc. 'flown' legs
+// (behind the aircraft) are solid; 'ahead' legs (still to fly) are dashed.
+function line(a, b, kind, part) {
+    return { type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircleArc(a, b, 32) }, properties: { kind, part } };
 }
 
 /**
@@ -103,61 +122,81 @@ function buildAirportLinks(icao) {
 
         callsigns.push(callsign);
         const aircraftPos = flight.geometry.coordinates;
-        const kind = dep === icao ? 'departure' : 'arrival';
+        const outbound = dep === icao;
+        const kind = outbound ? 'departure' : 'arrival';
 
-        features.push(line(airportPos, aircraftPos, kind));
+        features.push(outbound ? line(airportPos, aircraftPos, kind, 'flown') : line(aircraftPos, airportPos, kind, 'ahead'));
 
-        const other = dep === icao ? arr : dep;
+        const other = outbound ? arr : dep;
         const otherPos = other && other !== icao ? airportCoords(other) : null;
         if (otherPos) {
-            features.push(line(aircraftPos, otherPos, kind));
+            features.push(outbound ? line(aircraftPos, otherPos, kind, 'ahead') : line(otherPos, aircraftPos, kind, 'flown'));
         }
     }
 
     return { collection: { type: 'FeatureCollection', features }, callsigns };
 }
 
-// For the clicked aircraft: a departure-colored line to its departure
-// airport and an arrival-colored line to its arrival airport.
+// For the clicked aircraft: where it's come from (solid) and where it's going (dashed).
 function buildAircraftLinks(flight) {
     const { dep, arr } = flight.properties;
     const aircraftPos = flight.geometry.coordinates;
     const features = [];
 
     const depPos = dep ? airportCoords(dep) : null;
-    if (depPos) features.push(line(aircraftPos, depPos, 'departure'));
+    if (depPos) features.push(line(depPos, aircraftPos, 'departure', 'flown'));
 
     const arrPos = arr ? airportCoords(arr) : null;
-    if (arrPos) features.push(line(aircraftPos, arrPos, 'arrival'));
+    if (arrPos) features.push(line(aircraftPos, arrPos, 'arrival', 'ahead'));
 
     return { type: 'FeatureCollection', features };
+}
+
+const LINK_LAYERS = ['airport-links', 'airport-links-ahead'];
+
+function setLinksVisible(visible) {
+    for (const id of LINK_LAYERS) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+}
+
+// Only the link lines - called on every glide tick, so they follow the aircraft.
+function updateLinks() {
+    if (!selection) return;
+
+    if (selection.type === 'airport') {
+        map.getSource('airport-links')?.setData(buildAirportLinks(selection.icao).collection);
+        return;
+    }
+
+    const flight = flightsData.features.find((f) => f.properties.callsign === selection.callsign);
+    if (flight) map.getSource('airport-links')?.setData(buildAircraftLinks(flight));
+}
+
+function setAirportEmphasis(opacity, strokeWidth, glowOpacity) {
+    map.setPaintProperty('airports-circles', 'circle-opacity', opacity);
+    map.setPaintProperty('airports-circles', 'circle-stroke-width', strokeWidth);
+    map.setPaintProperty('airports-glow', 'circle-opacity', glowOpacity);
 }
 
 function applySelection() {
     if (!selection) {
         map.getSource('airport-links')?.setData(emptyCollection());
-        map.setLayoutProperty('airport-links', 'visibility', 'none');
+        setLinksVisible(false);
         map.setPaintProperty('live-flights-symbols', 'icon-opacity', 1);
-        map.setPaintProperty('airports-circles', 'circle-opacity', 0.8);
-        map.setPaintProperty('airports-circles', 'circle-stroke-width', 1);
+        setAirportEmphasis(0.8, 1, 0.16);
         return;
     }
 
     if (selection.type === 'airport') {
         const { icao } = selection;
         const { collection, callsigns } = buildAirportLinks(icao);
+        const isIt = ['==', ['get', 'icao'], icao];
 
         map.getSource('airport-links')?.setData(collection);
-        map.setLayoutProperty('airport-links', 'visibility', 'visible');
+        setLinksVisible(true);
         map.setPaintProperty('live-flights-symbols', 'icon-opacity', [
             'case', ['in', ['get', 'callsign'], ['literal', callsigns]], 1, 0.2,
         ]);
-        map.setPaintProperty('airports-circles', 'circle-opacity', [
-            'case', ['==', ['get', 'icao'], icao], 0.95, 0.25,
-        ]);
-        map.setPaintProperty('airports-circles', 'circle-stroke-width', [
-            'case', ['==', ['get', 'icao'], icao], 3, 1,
-        ]);
+        setAirportEmphasis(['case', isIt, 0.95, 0.25], ['case', isIt, 3, 1], ['case', isIt, 0.35, 0.04]);
         return;
     }
 
@@ -169,19 +208,14 @@ function applySelection() {
     }
 
     const { dep, arr } = flight.properties;
-    const pairIcaos = [dep, arr].filter(Boolean);
+    const inPair = ['in', ['get', 'icao'], ['literal', [dep, arr].filter(Boolean)]];
 
     map.getSource('airport-links')?.setData(buildAircraftLinks(flight));
-    map.setLayoutProperty('airport-links', 'visibility', 'visible');
+    setLinksVisible(true);
     map.setPaintProperty('live-flights-symbols', 'icon-opacity', [
         'case', ['==', ['get', 'callsign'], selection.callsign], 1, 0.2,
     ]);
-    map.setPaintProperty('airports-circles', 'circle-opacity', [
-        'case', ['in', ['get', 'icao'], ['literal', pairIcaos]], 0.95, 0.25,
-    ]);
-    map.setPaintProperty('airports-circles', 'circle-stroke-width', [
-        'case', ['in', ['get', 'icao'], ['literal', pairIcaos]], 3, 1,
-    ]);
+    setAirportEmphasis(['case', inPair, 0.95, 0.25], ['case', inPair, 3, 1], ['case', inPair, 0.35, 0.04]);
 }
 
 function selectAirport(icao) {
@@ -199,29 +233,72 @@ function clearSelection() {
     applySelection();
 }
 
+// --- Gliding aircraft between polls ---
+
+// The point `nm` nautical miles from [lng, lat] along `headingDeg`.
+function moveAlong([lng, lat], headingDeg, nm) {
+    const rad = Math.PI / 180;
+    const d = nm / 3440.065; // angular distance, Earth's radius in nm
+    const p1 = lat * rad;
+    const h = headingDeg * rad;
+    const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(h));
+    const l2 = lng * rad + Math.atan2(Math.sin(h) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+
+    return [l2 / rad, p2 / rad];
+}
+
+function glide() {
+    if (polledFlights.length === 0 || document.hidden) return;
+
+    const seconds = Math.min(GLIDE_MAX_SECONDS, (performance.now() - polledAt) / 1000);
+
+    flightsData = {
+        ...flightsData,
+        features: polledFlights.map((f) => {
+            const gs = Number(f.properties.groundspeed ?? 0);
+            if (gs < 30) return f;
+
+            return { ...f, geometry: { ...f.geometry, coordinates: moveAlong(f.geometry.coordinates, Number(f.properties.heading ?? 0), gs * seconds / 3600) } };
+        }),
+    };
+
+    map.getSource('live-flights')?.setData(flightsData);
+    updateLinks();
+}
+
+// --- Popups ---
+
 // Airport popups show aggregate counts only - a Tier-1 airport can have up
 // to (config('passengers.tier_caps')) waiting passengers, far too many to
 // list individually. Per-passenger click-through lives on the aircraft
 // popup instead, where the list is naturally bounded by real seat counts.
 function passengersSectionHtml(passengersJson) {
     if (!passengersJson) {
-        return popupSection('Passengers', `<span style="color:#64748b;">No passengers waiting</span>`);
+        return popupSection('Passengers waiting', `<span class="panel-muted">Nobody waiting here</span>`);
     }
 
     const data = JSON.parse(passengersJson);
-    const rows = (data.byDestination ?? [])
-        .sort((a, b) => b.count - a.count)
-        .map((d) => `<div class="row"><span>→ ${d.icao}${d.tier ? ` (T${d.tier})` : ''}</span><span>${d.count}</span></div>`)
+    const destinations = (data.byDestination ?? []).sort((a, b) => b.count - a.count);
+    const top = destinations[0]?.count ?? 1;
+    const rows = destinations.slice(0, 8)
+        .map((d) => `<div class="bar-row" style="--share:${Math.round((d.count / top) * 100)}%"><span>→ ${esc(d.icao)}${d.tier ? ` <span class="panel-muted">T${d.tier}</span>` : ''}</span><span class="num">${fmt(d.count)}</span></div>`)
         .join('');
+    const more = destinations.length > 8 ? `<div class="row panel-muted"><span>and ${destinations.length - 8} more destinations</span></div>` : '';
 
-    return popupSection('Passengers', `Waiting: ${data.total ?? 0}<br>${rows}`);
+    return popupSection(`Passengers waiting · ${fmt(data.total)}`, rows + more);
 }
 
 // A small "view list" link that opens the full sortable manifest table for
 // a flight in #passenger-panel - shared by the on-ground breakdown and the
 // airborne aircraft popup, rather than dumping every passenger inline.
 function manifestLinkHtml(callsign) {
-    return `<a href="#" class="manifest-link" data-callsign="${callsign}">View passenger list &#9656;</a>`;
+    return `<a href="#" class="manifest-link" data-callsign="${esc(callsign)}">View passenger list &#9656;</a>`;
+}
+
+function seatsBarHtml(filled, capacity) {
+    const share = capacity ? Math.min(100, Math.round((filled / capacity) * 100)) : 0;
+
+    return `<div class="seats" title="${filled} of ${capacity} seats"><span style="width:${share}%"></span></div>`;
 }
 
 // For a single on-ground flight: its header line (callsign, destination,
@@ -230,8 +307,9 @@ function manifestLinkHtml(callsign) {
 // board, indented beneath it, and a link to the full sortable list.
 function groundFlightHtml(p) {
     const manifest = JSON.parse(p.manifest_json ?? '[]');
-    const capacity = p.capacity ?? '?';
-    const header = `<div class="row"><span>${p.callsign} (${p.aircraft ?? '?'}) → ${p.arr ?? '?'}</span><span>${p.manifest_count ?? 0}/${capacity}</span></div>`;
+    const capacity = p.capacity ?? 0;
+    const header = `<div class="row"><span><strong>${esc(p.callsign)}</strong> <span class="panel-muted">${esc(p.aircraft ?? '?')}</span> → ${esc(p.arr ?? '?')}</span><span class="num">${p.manifest_count ?? 0}/${capacity || '?'}</span></div>`
+        + seatsBarHtml(p.manifest_count ?? 0, capacity);
 
     if (manifest.length === 0) {
         return `<div class="block">${header}</div>`;
@@ -244,7 +322,7 @@ function groundFlightHtml(p) {
 
     const breakdown = [...byDestination.entries()]
         .sort((a, b) => b[1] - a[1])
-        .map(([dest, count]) => `<div class="row indent"><span>→ ${dest}</span><span>${count}</span></div>`)
+        .map(([dest, count]) => `<div class="row indent"><span>→ ${esc(dest)}</span><span class="num">${count}</span></div>`)
         .join('');
 
     const link = `<div class="row indent">${manifestLinkHtml(p.callsign)}</div>`;
@@ -259,59 +337,53 @@ function groundAircraftSectionHtml(icao) {
     const here = groundFlights.filter((f) => f.properties.dep === icao);
 
     if (here.length === 0) {
-        return popupSection('On the ground', `<span style="color:#64748b;">None</span>`);
+        return popupSection('On the ground', `<span class="panel-muted">No aircraft boarding</span>`);
     }
 
-    const rows = here.map((f) => groundFlightHtml(f.properties)).join('');
-
-    return popupSection(`On the ground (${here.length})`, rows);
+    return popupSection(`On the ground · ${here.length}`, here.map((f) => groundFlightHtml(f.properties)).join(''));
 }
 
 function airportPopupHtml(p) {
-    const depNote = p.departuresRerouted ? ` (${p.departuresRerouted} rerouted here)` : '';
-    const arrNote = p.arrivalsRerouted ? ` (${p.arrivalsRerouted} rerouted here)` : '';
+    const depNote = p.departuresRerouted ? ` <span class="panel-muted">(${p.departuresRerouted} rerouted)</span>` : '';
+    const arrNote = p.arrivalsRerouted ? ` <span class="panel-muted">(${p.arrivalsRerouted} rerouted)</span>` : '';
     const tierColor = TIER_COLOR_HEX[p.tier] ?? TIER_COLOR_HEX[5];
 
-    return `<strong>${p.icao}</strong> — ${p.name}`
-        + popupSection('Tier', `${legendDot(tierColor)}Tier ${p.tier} <span style="color:#64748b;">(${p.movements_8w ?? 0} movements/8wk)</span>`)
-        + popupSection('Traffic now', ''
-            + `${legendDot(DEPARTURE_COLOR)}Departures: ${p.departures}${depNote}<br>`
-            + `${legendDot(ARRIVAL_COLOR)}Arrivals: ${p.arrivals}${arrNote}<br>`
-            + `Total: ${p.total}`)
+    return popupTitle(esc(p.icao), `${esc(p.name)} · ${legendDot(tierColor)}Tier ${p.tier} · ${fmt(p.movements_8w)} movements in 8 weeks`)
+        + popupSection('In the air now', ''
+            + `<div class="row"><span>${legendDot(DEPARTURE_COLOR)}Departed${depNote}</span><span class="num">${p.departures}</span></div>`
+            + `<div class="row"><span>${legendDot(ARRIVAL_COLOR)}Inbound${arrNote}</span><span class="num">${p.arrivals}</span></div>`)
         + groundAircraftSectionHtml(p.icao)
         + passengersSectionHtml(p.passengers_json);
 }
 
-function manifestSectionHtml(callsign, manifestCount) {
-    if (!manifestCount) {
-        return popupSection('Passengers onboard', `<span style="color:#64748b;">None</span>`);
-    }
-
-    return popupSection(`Passengers onboard (${manifestCount})`, manifestLinkHtml(callsign));
-}
-
 function aircraftPopupHtml(p) {
+    const altitude = Number(p.altitude ?? 0);
+    const level = altitude >= 10000 ? `FL${Math.round(altitude / 100)}` : `${fmt(altitude)} ft`;
+    const flightLine = `<div class="row" style="margin-top:6px;"><span>${legendDot(DEPARTURE_COLOR)}<strong>${esc(p.dep ?? '????')}</strong></span><span class="panel-muted">✈</span><span>${legendDot(ARRIVAL_COLOR)}<strong>${esc(p.arr ?? '????')}</strong></span></div>`;
+    const speeds = `<div class="row panel-muted"><span>${level}</span><span>${fmt(p.groundspeed)} kt</span><span>${Math.round(Number(p.heading ?? 0))}°</span></div>`;
+
     if (!p.connected_on_ground) {
-        return `<strong>${p.callsign}</strong><br>Connected in air, will not count to data`;
+        return popupTitle(esc(p.callsign), esc(p.aircraft ?? ''))
+            + flightLine + speeds
+            + popupSection('Passengers', `<span class="panel-muted">Connected in the air, so not tracked by OzPAX</span>`);
     }
 
-    return `<strong>${p.callsign}</strong><br>`
-        + `${legendDot(DEPARTURE_COLOR)}${p.dep ?? '?'} → ${legendDot(ARRIVAL_COLOR)}${p.arr ?? '?'}<br>`
-        + `${p.aircraft ?? ''}<br>FL${Math.round((p.altitude ?? 0) / 100)} / ${p.groundspeed ?? 0} kt`
-        + manifestSectionHtml(p.callsign, p.manifest_count);
+    const count = p.manifest_count ?? 0;
+    const passengers = count
+        ? `${seatsBarHtml(count, p.capacity ?? 0)}<div class="row"><span>${fmt(count)} of ${fmt(p.capacity)} seats</span>${manifestLinkHtml(p.callsign)}</div>`
+        : `<span class="panel-muted">No passengers on board</span>`;
+
+    return popupTitle(esc(p.callsign), esc(p.aircraft ?? ''))
+        + flightLine + speeds
+        + popupSection('Passengers on board', passengers);
 }
 
-// --- #passenger-panel: shared dark-theme layout helpers ---
-//
-// popupSection/legendDot (map-base.js) are calibrated for Mapbox's default
-// *light* popup chrome - reusing them as-is inside this dark floating panel
-// left muted text and dividers rendered in light-on-light colors with poor
-// contrast. These are the panel-native equivalents.
+// --- #passenger-panel ---
 
 // Every panel view starts with the same close control, wired up the same
 // way - centralised so the color/behavior only needs fixing in one place.
 function closeButtonHtml() {
-    return `<a href="#" id="passenger-panel-close" class="panel-close">✕</a>`;
+    return `<a href="#" id="passenger-panel-close" class="panel-close" aria-label="Close">✕</a>`;
 }
 
 function bindPanelClose(panel, onClose) {
@@ -322,17 +394,12 @@ function bindPanelClose(panel, onClose) {
     });
 }
 
-// A divider-topped labelled block, styled for #passenger-panel's dark
-// background (see popupSection in map-base.js for the light-popup version
-// this mirrors).
 function panelSection(heading, bodyHtml) {
     return `<div class="panel-section">`
         + `<div class="panel-section-heading">${heading}</div>`
         + bodyHtml
         + `</div>`;
 }
-
-// --- Sortable passenger manifest table (#passenger-panel) ---
 
 let manifestTableState = null; // { callsign, manifest, sortKey, sortDir }
 
@@ -344,14 +411,14 @@ function manifestTableHtml({ callsign, manifest, sortKey, sortDir }) {
 
     const arrow = (key) => (sortKey === key ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '');
     const rows = sorted
-        .map((m) => `<tr><td><a href="#" class="pax-link" data-id="${m.id}">${m.name}</a></td><td>${m.destination}</td></tr>`)
+        .map((m) => `<tr><td><a href="#" class="pax-link" data-id="${Number(m.id)}">${esc(m.name)}</a></td><td>${esc(m.destination)}</td></tr>`)
         .join('');
 
     return closeButtonHtml()
-        + `<div class="panel-header"><strong>${callsign}</strong><br><span class="panel-muted">${manifest.length} passengers onboard</span></div>`
+        + `<div class="panel-header"><strong>${esc(callsign)}</strong><br><span class="panel-muted">${manifest.length} passengers on board</span></div>`
         + `<table class="pax-table"><thead><tr>`
         + `<th data-sort="name">Name${arrow('name')}</th>`
-        + `<th data-sort="destination">Destination${arrow('destination')}</th>`
+        + `<th data-sort="destination">Going to${arrow('destination')}</th>`
         + `</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
@@ -395,15 +462,25 @@ document.addEventListener('click', (e) => {
     renderManifestTable();
 });
 
+// A passenger's trip as a line of stops: where they started, each flight
+// taken, and - until they're home - the destination still ahead.
 function passengerDetailHtml(d) {
-    const rows = d.history.length
-        ? d.history.map((leg) => `<div class="row"><span>${leg.callsign}</span><span>${leg.dep} → ${leg.arr}</span></div>`).join('')
-        : '<div class="row panel-muted">No completed legs yet</div>';
+    const stops = [`<li><span class="where">${esc(d.origin)}</span> <span class="panel-muted">started here</span></li>`];
+
+    for (const leg of d.history) {
+        stops.push(`<li><span class="where">${esc(leg.arr)}</span> <span class="panel-muted">on ${esc(leg.callsign)}${leg.aircraft_icao ? ` · ${esc(leg.aircraft_icao)}` : ''}</span></li>`);
+    }
+
+    if (d.status !== 'completed') {
+        stops.push(`<li class="ahead"><span class="where">${esc(d.destination)}</span> <span class="panel-muted">still to go</span></li>`);
+    }
+
+    const status = d.status === 'waiting' ? `Waiting at ${esc(d.current_icao)}` : d.status === 'boarded' ? 'In the air' : esc(d.status);
 
     return closeButtonHtml()
-        + `<div class="panel-header"><strong>${d.name}</strong><br><span class="panel-muted">${d.origin} → ${d.destination}</span></div>`
-        + panelSection('Status', `${d.status} at ${d.current_icao}`)
-        + panelSection('Journey so far', rows);
+        + `<div class="panel-header"><strong>${esc(d.name)}</strong><br><span class="panel-muted">${esc(d.origin)} → ${esc(d.destination)}</span></div>`
+        + `<span class="status-pill ${esc(d.status)}">${status}</span>`
+        + panelSection(`Journey · ${d.history.length} ${d.history.length === 1 ? 'flight' : 'flights'}`, `<ul class="journey">${stops.join('')}</ul>`);
 }
 
 function selectPassenger(id) {
@@ -426,35 +503,68 @@ document.addEventListener('click', (e) => {
     selectPassenger(link.dataset.id);
 });
 
+// --- Side panels ---
+
 function renderStats() {
     const stats = document.getElementById('stats');
     if (!stats) return;
 
-    const trackedCount = flightsData.features.filter((f) => f.properties.connected_on_ground).length;
+    const airborne = flightsData.features.length;
+    const flying = flightsData.features.reduce((sum, f) => sum + Number(f.properties.manifest_count ?? 0), 0);
+    const waiting = airportsData.features.reduce((sum, f) => sum + Number(f.properties.passengers_total ?? 0), 0);
 
+    // Deliberately no tier color on the bars - this list ranks *live*
+    // traffic right now, a different signal from the 8-week tier.
     const topAirports = [...airportsData.features]
+        .filter((f) => f.properties.total > 0)
         .sort((a, b) => b.properties.total - a.properties.total)
-        .slice(0, 30);
+        .slice(0, 12);
+    const top = topAirports[0]?.properties.total ?? 1;
 
-    // Deliberately no tier color here - this list ranks *live* traffic right
-    // now, a different signal from the 8-week tier, so it gets its own
-    // plain style rather than borrowing the tier legend's colors.
     const rows = topAirports.length
-        ? topAirports.map((f) => `<div class="row"><span>${f.properties.icao}</span><span>${f.properties.total}</span></div>`).join('')
-        : '<div class="row"><span>—</span></div>';
+        ? topAirports.map((f, i) => (
+            `<div class="bar-row" style="--share:${Math.round((f.properties.total / top) * 100)}%">`
+            + `<span><span class="rank">${i + 1}</span><a href="#" class="icao" data-icao="${esc(f.properties.icao)}">${esc(f.properties.icao)}</a></span>`
+            + `<span class="num">${legendDot(DEPARTURE_COLOR)}${f.properties.departures} ${legendDot(ARRIVAL_COLOR)}${f.properties.arrivals}</span>`
+            + `</div>`
+        )).join('')
+        : '<div class="row panel-muted"><span>Nothing flying right now</span></div>';
 
-    const tierRows = [1, 2, 3, 4, 5]
-        .map((tier) => `<div class="row"><span>${legendDot(TIER_COLOR_HEX[tier])}Tier ${tier}</span></div>`)
-        .join('');
+    const tiers = [1, 2, 3, 4, 5].map((tier) => `<span>${legendDot(TIER_COLOR_HEX[tier])}T${tier}</span>`).join('');
 
     stats.innerHTML = `
-        <div class="row"><span>Tracked aircraft</span><span>${trackedCount}</span></div>
-        <div class="heading">Airport tiers (8-week movements)</div>
-        ${tierRows}
-        <div class="heading">Top 30 airport movements</div>
+        <div class="tiles">
+            <div class="tile"><span class="value">${fmt(airborne)}</span><span class="label">Airborne</span></div>
+            <div class="tile"><span class="value">${fmt(flying)}</span><span class="label">PAX flying</span></div>
+            <div class="tile"><span class="value">${fmt(waiting)}</span><span class="label">PAX waiting</span></div>
+        </div>
+        <div class="heading">Busiest right now</div>
         ${rows}
+        <div class="heading">Aircraft</div>
+        <div class="aircraft-legend">
+            <span>${legendDot(TRACKED_LOADED_COLOR)}Carrying passengers</span>
+            <span>${legendDot(TRACKED_EMPTY_COLOR)}Tracked, no passengers</span>
+            <span>${legendDot(UNTRACKED_COLOR)}Not tracked (joined in the air)</span>
+        </div>
+        <div class="heading">Airport tiers</div>
+        <div class="tier-legend">${tiers}</div>
     `;
 }
+
+function flyToAirport(icao) {
+    const coords = airportCoords(icao);
+    if (!coords) return;
+
+    map.flyTo({ center: coords, zoom: Math.max(map.getZoom(), 6.5), duration: 1400, essential: true });
+    selectAirport(icao);
+}
+
+document.getElementById('stats')?.addEventListener('click', (e) => {
+    const link = e.target.closest('a.icao');
+    if (!link) return;
+    e.preventDefault();
+    flyToAirport(link.dataset.icao);
+});
 
 // The 50 most-travelled currently-active passengers (see
 // MapController::liveMostTravelled), ranked by completed-leg count -
@@ -468,19 +578,21 @@ function renderMostTravelled() {
     const body = document.getElementById('travelled-panel-body');
     if (!body) return;
 
+    const top = mostTravelled[0]?.flights ?? 1;
+
     body.innerHTML = mostTravelled.length
         ? mostTravelled.map((p, i) => (
-            `<div class="row">`
-            + `<span><span class="rank">${i + 1}.</span><a href="#" class="pax-link" data-id="${p.id}">${p.name}</a></span>`
-            + `<span>${p.flights}</span>`
+            `<div class="bar-row" style="--share:${Math.round((p.flights / top) * 100)}%">`
+            + `<span><span class="rank">${i + 1}</span><a href="#" class="pax-link" data-id="${Number(p.id)}">${esc(p.name)}</a></span>`
+            + `<span class="num">${p.flights} ✈</span>`
             + `</div>`
         )).join('')
-        : '<div class="row"><span>No completed flights yet</span></div>';
+        : '<div class="row panel-muted"><span>No completed flights yet</span></div>';
 }
 
 // Called whenever #passenger-panel opens (a single passenger's detail or a
 // flight's full manifest table) - the two panels compete for the same
-// corner of the screen, so opening one tucks the other away rather than
+// side of the screen, so opening one tucks the other away rather than
 // leaving both fighting for attention.
 function minimizeTravelledPanel() {
     const panel = document.getElementById('travelled-panel');
@@ -537,18 +649,25 @@ map.on('load', async () => {
         colorExpression: TIER_COLORS,
     });
 
+    const linkColor = ['match', ['get', 'kind'], 'departure', DEPARTURE_COLOR, 'arrival', ARRIVAL_COLOR, '#94a3b8'];
+
     map.addSource('airport-links', { type: 'geojson', data: emptyCollection() });
     map.addLayer({
         id: 'airport-links',
         type: 'line',
         source: 'airport-links',
+        filter: ['==', ['get', 'part'], 'flown'],
+        layout: { visibility: 'none', 'line-cap': 'round' },
+        paint: { 'line-color': linkColor, 'line-width': 2, 'line-opacity': 0.9 },
+    }, 'airports-glow');
+    map.addLayer({
+        id: 'airport-links-ahead',
+        type: 'line',
+        source: 'airport-links',
+        filter: ['==', ['get', 'part'], 'ahead'],
         layout: { visibility: 'none' },
-        paint: {
-            'line-color': ['match', ['get', 'kind'], 'departure', DEPARTURE_COLOR, 'arrival', ARRIVAL_COLOR, '#94a3b8'],
-            'line-width': 1.5,
-            'line-opacity': 0.85,
-        },
-    }, 'airports-circles');
+        paint: { 'line-color': linkColor, 'line-width': 1.6, 'line-opacity': 0.8, 'line-dasharray': [2, 2] },
+    }, 'airports-glow');
 
     // Airports with at least one waiting passenger get a small badge above
     // their circle - the count in dark text on an amber halo, so it reads
@@ -569,10 +688,11 @@ map.on('load', async () => {
             'text-anchor': 'bottom',
             'text-allow-overlap': true,
             'text-ignore-placement': true,
+            'symbol-sort-key': ['-', 0, ['get', 'passengers_total']],
         },
         paint: {
-            'text-color': '#0c2a43',
-            'text-halo-color': '#facc15',
+            'text-color': '#1a1204',
+            'text-halo-color': '#fbbf24',
             'text-halo-width': 3,
         },
     });
@@ -604,10 +724,38 @@ map.on('load', async () => {
                 ['>', ['get', 'manifest_count'], 0], 'aircraft-loaded',
                 'aircraft-tracked',
             ],
-            'icon-size': 1.2,
+            // A little larger as you zoom in, and the ones carrying
+            // passengers a touch larger than the rest.
+            'icon-size': ['interpolate', ['linear'], ['zoom'],
+                2, ['case', ['>', ['get', 'manifest_count'], 0], 0.62, 0.5],
+                8, ['case', ['>', ['get', 'manifest_count'], 0], 1.05, 0.9],
+            ],
             'icon-rotate': ['get', 'heading'],
             'icon-rotation-alignment': 'map',
+            'icon-pitch-alignment': 'map',
             'icon-allow-overlap': true,
+            'symbol-sort-key': ['get', 'manifest_count'],
+        },
+    });
+
+    // Callsigns once zoomed in enough to read them.
+    map.addLayer({
+        id: 'live-flights-labels',
+        type: 'symbol',
+        source: 'live-flights',
+        minzoom: 5.5,
+        layout: {
+            'text-field': ['get', 'callsign'],
+            'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+            'text-size': 10.5,
+            'text-offset': [0, 1.5],
+            'text-anchor': 'top',
+            'text-optional': true,
+        },
+        paint: {
+            'text-color': '#9fc3e6',
+            'text-halo-color': 'rgba(5, 12, 24, 0.9)',
+            'text-halo-width': 1.2,
         },
     });
 
@@ -631,7 +779,7 @@ map.on('load', async () => {
             'text-ignore-placement': true,
         },
         paint: {
-            'text-color': '#0c2a43',
+            'text-color': '#1a1204',
             'text-halo-color': ARRIVAL_COLOR,
             'text-halo-width': 3,
         },
@@ -643,7 +791,7 @@ map.on('load', async () => {
 
         selectAircraft(p.callsign);
 
-        new mapboxgl.Popup()
+        new mapboxgl.Popup({ offset: 14 })
             .setLngLat(feature.geometry.coordinates)
             .setHTML(aircraftPopupHtml(p))
             .addTo(map);
@@ -672,7 +820,9 @@ map.on('load', async () => {
         ]);
 
         groundFlights = flights.features.filter((f) => f.properties.status === 'on_ground');
-        flightsData = { ...flights, features: flights.features.filter((f) => f.properties.status !== 'on_ground') };
+        polledFlights = flights.features.filter((f) => f.properties.status !== 'on_ground');
+        polledAt = performance.now();
+        flightsData = { ...flights, features: polledFlights };
         airportsData = attachLatProperty(mergeAirportPassengers(airports, passengers));
         mostTravelled = travelled;
 
@@ -686,4 +836,5 @@ map.on('load', async () => {
 
     refresh();
     setInterval(refresh, POLL_MS);
+    setInterval(glide, GLIDE_TICK_MS);
 });
