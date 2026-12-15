@@ -43,4 +43,11 @@ return [
         'key' => env('AIRLABS_API'),
     ],
 
+    // The bearer token the OzSystems bot sends for the week's figures (/api/v1/roundup), for its weekly
+    // pilot roundup (discord:pilot-roundup). Unset turns the endpoint off. The same value goes in
+    // OzSystems' OZPAX_STATS_TOKEN.
+    'roundup' => [
+        'token' => env('OZPAX_ROUNDUP_TOKEN'),
+    ],
+
 ];
