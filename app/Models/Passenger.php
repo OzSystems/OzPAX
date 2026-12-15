@@ -8,6 +8,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Passenger extends Model
 {
+    /**
+     * Statuses whose itinerary is over: arrived, given up on (ExpireStrandedPassengers), or cleared by a Lead
+     * Developer (AdminController). Everything else is still under way.
+     */
+    public const ENDED_STATUSES = ['completed', 'stranded', 'cancelled'];
+
     protected $fillable = [
         'name_id',
         'origin_icao',

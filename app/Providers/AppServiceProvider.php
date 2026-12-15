@@ -14,6 +14,8 @@ class AppServiceProvider extends ServiceProvider
     /** The OzSystems role that may open the monitoring pages and run their jobs. */
     public const DEVELOPER_ROLE = 'Developer';
 
+    public const LEAD_DEVELOPER_ROLE = 'Lead Developer';
+
     /**
      * Register any application services.
      */
@@ -36,8 +38,14 @@ class AppServiceProvider extends ServiceProvider
 
         // The monitoring pages and the jobs they run by hand. Like an attribute, only trusted while the copy of
         // OzSystems' accounts is fresh, and never for a suspended account.
+        // Lead Developers too, as in OzSystems, where they have everything.
         Gate::define('developer', fn (User $user) => $user->active
-            && $user->hasAnyRole([self::DEVELOPER_ROLE])
+            && $user->hasAnyRole([self::DEVELOPER_ROLE, self::LEAD_DEVELOPER_ROLE])
+            && ! app(Members::class)->isStale());
+
+        // The admin buttons on My Stats that change passengers and airports for everyone (AdminController).
+        Gate::define('lead-developer', fn (User $user) => $user->active
+            && $user->hasAnyRole([self::LEAD_DEVELOPER_ROLE])
             && ! app(Members::class)->isStale());
     }
 }

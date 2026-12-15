@@ -100,7 +100,7 @@ class GeneratePassengerItineraries implements ShouldQueue
         $internationalIcaos = InternationalDestination::pluck('icao')->flip()->all();
 
         $headroomByIcao = $this->computeAirportHeadroom($airports);
-        $globalHeadroom = config('passengers.global_cap') - Passenger::whereNotIn('status', ['completed', 'stranded'])->count();
+        $globalHeadroom = config('passengers.global_cap') - Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)->count();
 
         if ($globalHeadroom <= 0) {
             Log::info('GeneratePassengerItineraries: global cap already reached, skipping this run.');
@@ -248,7 +248,7 @@ class GeneratePassengerItineraries implements ShouldQueue
             $totalGenerated,
             json_encode($generatedByTier),
             $unreachableOrigins,
-            Passenger::whereNotIn('status', ['completed', 'stranded'])->count()
+            Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)->count()
         ));
     }
 

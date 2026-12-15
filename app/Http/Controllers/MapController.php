@@ -169,7 +169,7 @@ class MapController extends Controller
      */
     public function liveMostTravelled(): JsonResponse
     {
-        $passengers = Passenger::whereNotIn('status', ['completed', 'stranded'])
+        $passengers = Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)
             ->withCount('history')
             ->having('history_count', '>', 0)
             ->orderByDesc('history_count')

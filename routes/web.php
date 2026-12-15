@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AdminController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\MapController;
 use App\Http\Controllers\StatsController;
@@ -48,6 +49,13 @@ Route::get('/flights/heatmap', [MapController::class, 'heatmap'])->name('heatmap
 
 // The signed-in pilot's own flights and passengers. Nobody else's: read for their CID only (StatsController).
 Route::get('/my-stats', [StatsController::class, 'index'])->middleware(['auth', 'throttle:30,1,my-stats'])->name('my-stats');
+
+// Admin buttons on My Stats: Lead Developers only (see AppServiceProvider)
+Route::middleware(['auth', 'can:lead-developer', 'throttle:10,1,admin'])->prefix('admin')->name('admin.')->group(function () {
+    Route::post('/itineraries/clear', [AdminController::class, 'clearItineraries'])->name('itineraries.clear');
+    Route::post('/itineraries/generate', [AdminController::class, 'generateItineraries'])->name('itineraries.generate');
+    Route::post('/airports/reclassify', [AdminController::class, 'reclassifyAirports'])->name('airports.reclassify');
+});
 
 // Signing in - through OzSystems, as on OzServer
 Route::prefix('auth')->group(function () {
