@@ -2,8 +2,8 @@
 
 namespace App\Jobs;
 
-use App\Models\Airport;
 use App\Models\AircraftType;
+use App\Models\Airport;
 use App\Models\Flight;
 use App\Models\FlightSession;
 use App\Services\AircraftEnginesDatabaseClient;
@@ -17,6 +17,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 
 class RecordVatsimFlights implements ShouldQueue
@@ -291,7 +292,7 @@ class RecordVatsimFlights implements ShouldQueue
      * hub thousands of miles away.
      *
      * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
-     * @param  \Illuminate\Support\Collection<string, int>  $vatpacIcaos
+     * @param  Collection<string, int>  $vatpacIcaos
      */
     private function findNearbyAirport(float $lat, float $lon, array $airportRecords, $vatpacIcaos): ?string
     {
@@ -555,5 +556,4 @@ class RecordVatsimFlights implements ShouldQueue
 
         return $icao === '' ? null : $icao;
     }
-
 }

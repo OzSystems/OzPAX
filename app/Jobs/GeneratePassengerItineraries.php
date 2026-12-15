@@ -12,6 +12,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -282,7 +283,7 @@ class GeneratePassengerItineraries implements ShouldQueue
      * excluded.
      *
      * @param  array<int, array<string, int>>  $destinationsByHop
-     * @param  \Illuminate\Support\Collection<string, Airport>  $airports
+     * @param  Collection<string, Airport>  $airports
      * @return array<int, array<string, int>>
      */
     private function excludeAerodromeTypesAndShortHops(array $destinationsByHop, Airport $origin, $airports): array
@@ -338,7 +339,7 @@ class GeneratePassengerItineraries implements ShouldQueue
      * out to be needed, but a firm cap that's occasionally slightly
      * under-utilised is the point, not an accident.
      *
-     * @param  \Illuminate\Support\Collection<string, Airport>  $airports
+     * @param  Collection<string, Airport>  $airports
      * @return array<string, int> Remaining capacity per airport icao, floored at 0.
      */
     private function computeAirportHeadroom($airports): array
@@ -398,7 +399,7 @@ class GeneratePassengerItineraries implements ShouldQueue
      * zero-evidence entry) are dropped.
      *
      * @param  array<string, int>  $destinations
-     * @param  \Illuminate\Support\Collection<string, Airport>  $airports
+     * @param  Collection<string, Airport>  $airports
      * @return array<string, int>
      */
     private function weightDestinationsByTier(array $destinations, $airports): array

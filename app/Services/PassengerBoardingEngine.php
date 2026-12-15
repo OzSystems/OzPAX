@@ -282,8 +282,8 @@ class PassengerBoardingEngine
      * @param  array<int, array{session_id: int, arr: string}>  $candidates
      * @param  array<string, array<string, int>>  $graphExcludingOrigin  widestPathMatrixExcluding($passenger->current_icao) - shared across a whole boarding-lock batch, see handleBoardingLock.
      * @param  array<string, true>  $internationalIcaos
-     * @param  \Illuminate\Support\Collection<string, int>  $airportTiers
-     * @param  \Illuminate\Support\Collection<string, int>  $legsTakenByPassenger  keyed by passenger_id - shared across a whole boarding-lock batch, see handleBoardingLock.
+     * @param  Collection<string, int>  $airportTiers
+     * @param  Collection<string, int>  $legsTakenByPassenger  keyed by passenger_id - shared across a whole boarding-lock batch, see handleBoardingLock.
      * @return array{session_id: int, arr: string, is_terminus: bool}|null
      */
     private function resolvePreferredCandidate(Passenger $passenger, array $candidates, array $graphExcludingOrigin, array $internationalIcaos, $airportTiers, $legsTakenByPassenger): ?array
@@ -451,7 +451,7 @@ class PassengerBoardingEngine
     }
 
     /**
-     * @param  \Illuminate\Support\Collection<string, Airport>  $coords
+     * @param  Collection<string, Airport>  $coords
      */
     private function distanceToDestinationNm(string $fromIcao, string $destinationIcao, $coords): ?float
     {

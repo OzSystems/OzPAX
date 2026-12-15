@@ -14,6 +14,7 @@ use App\Services\VatSysPerformanceDataset;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class MapController extends Controller
@@ -449,7 +450,7 @@ class MapController extends Controller
      * never seen before simply has no name to show (see
      * RecordVatsimFlights::resolveAircraftType).
      *
-     * @return \Illuminate\Support\Collection<int, array{icao: string, name: ?string, flights: int}>
+     * @return Collection<int, array{icao: string, name: ?string, flights: int}>
      */
     private function aircraftTypeCounts()
     {
@@ -481,8 +482,8 @@ class MapController extends Controller
     }
 
     /**
-     * @param  \Illuminate\Support\Collection<int, string>|array<int, string>  $icaos
-     * @return \Illuminate\Support\Collection<int, Airport>
+     * @param  Collection<int, string>|array<int, string>  $icaos
+     * @return Collection<int, Airport>
      */
     private function airportsWithCoords($icaos)
     {
