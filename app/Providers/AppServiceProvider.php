@@ -2,16 +2,25 @@
 
 namespace App\Providers;
 
+use App\Models\User;
+use App\Services\OzSystems\MemberProvider;
+use App\Services\OzSystems\Members;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
+    /** The OzSystems role that may open the monitoring pages and run their jobs. */
+    public const DEVELOPER_ROLE = 'Developer';
+
     /**
      * Register any application services.
      */
     public function register(): void
     {
-        //
+        // One copy of the accounts per request
+        $this->app->scoped(Members::class);
     }
 
     /**
@@ -19,6 +28,16 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // Signed-in members are found in the copy of OzSystems' accounts, not a users table
+        Auth::provider('ozsystems', fn () => new MemberProvider);
+
+        // Any OzPAX attributes are given to roles in OzSystems. Anything not held is refused.
+        Gate::before(fn (User $user, string $ability) => $user->holds($ability) ?: null);
+
+        // The monitoring pages and the jobs they run by hand. Like an attribute, only trusted while the copy of
+        // OzSystems' accounts is fresh, and never for a suspended account.
+        Gate::define('developer', fn (User $user) => $user->active
+            && $user->hasAnyRole([self::DEVELOPER_ROLE])
+            && ! app(Members::class)->isStale());
     }
 }

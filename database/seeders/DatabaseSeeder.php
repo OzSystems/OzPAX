@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
@@ -15,13 +14,7 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // User::factory(10)->create();
-
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-        ]);
-
+        // Accounts live in OzSystems (App\Services\OzSystems\Members), not in this database.
         $this->call(AircraftTypeSeeder::class);
         $this->call(InternationalDestinationSeeder::class);
         $this->call(InternationalGatewaySeeder::class);

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Flight extends Model
 {
@@ -26,4 +27,10 @@ class Flight extends Model
         'connected_on_ground' => 'boolean',
         'landed_at' => 'datetime',
     ];
+
+    /** One row per passenger carried on this flight (written on landing by PassengerBoardingEngine). */
+    public function passengerLegs(): HasMany
+    {
+        return $this->hasMany(PassengerFlightHistory::class);
+    }
 }

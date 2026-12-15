@@ -1,6 +1,8 @@
 <?php
 
+use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\MapController;
+use App\Http\Controllers\StatsController;
 use App\Jobs\GeneratePassengerItineraries;
 use App\Jobs\RecordVatsimFlights;
 use App\Models\Flight;
@@ -28,17 +30,31 @@ Route::get('/flights/fir-boundaries', [MapController::class, 'firBoundaries'])->
 Route::get('/flights/past', [MapController::class, 'pastFlights'])->name('past-flights');
 Route::get('/flights/past/airports', [MapController::class, 'pastAirports'])->name('past-flights.airports');
 Route::get('/flights/past/routes', [MapController::class, 'pastRoutes'])->name('past-flights.routes');
-Route::get('/flights/past/changes', [MapController::class, 'changes'])->name('past-flights.changes');
-Route::post('/flights/past/changes/recalculate', [MapController::class, 'recalculateChanges'])->name('past-flights.changes.recalculate');
+// Monitoring pages, and the jobs their buttons run: Developers only (the OzSystems role, see
+// AppServiceProvider). Guests are sent to log in; anyone else signed in is refused.
+Route::middleware(['auth', 'can:developer'])->group(function () {
+    Route::get('/flights/past/changes', [MapController::class, 'changes'])->name('past-flights.changes');
+    Route::post('/flights/past/changes/recalculate', [MapController::class, 'recalculateChanges'])->name('past-flights.changes.recalculate');
 
-Route::get('/flights/aircraft-types', [MapController::class, 'aircraftTypes'])->name('aircraft-types');
-Route::post('/flights/aircraft-types/check', [MapController::class, 'checkAircraftTypes'])->name('aircraft-types.check');
+    Route::get('/flights/aircraft-types', [MapController::class, 'aircraftTypes'])->name('aircraft-types');
+    Route::post('/flights/aircraft-types/check', [MapController::class, 'checkAircraftTypes'])->name('aircraft-types.check');
+});
 
 Route::get('/flights/recent', [MapController::class, 'recent'])->name('recent');
 Route::get('/flights/recent/airports', [MapController::class, 'recentAirports'])->name('recent.airports');
 Route::get('/flights/recent/routes', [MapController::class, 'recentRoutes'])->name('recent.routes');
 
 Route::get('/flights/heatmap', [MapController::class, 'heatmap'])->name('heatmap');
+
+// The signed-in pilot's own flights and passengers. Nobody else's: read for their CID only (StatsController).
+Route::get('/my-stats', [StatsController::class, 'index'])->middleware(['auth', 'throttle:30,1,my-stats'])->name('my-stats');
+
+// Signing in - through OzSystems, as on OzServer
+Route::prefix('auth')->group(function () {
+    Route::get('/sso/login', [AuthController::class, 'login'])->middleware('guest')->name('auth.sso.login');
+    Route::get('/ozsystems/callback', [AuthController::class, 'callback'])->middleware(['guest', 'throttle:30,1'])->name('auth.ozsystems.callback');
+    Route::get('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('auth.logout');
+});
 
 // Local-only trigger to run the VATSIM ingest on demand without waiting for
 // the schedule - not exposed outside local so it can't be hit in production.

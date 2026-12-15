@@ -245,12 +245,45 @@
                 text-decoration: underline;
             }
 
+            .account {
+                position: fixed;
+                top: 1rem;
+                right: 1rem;
+                z-index: 2;
+                display: flex;
+                gap: 0.25rem;
+                padding: 0.3rem;
+                border-radius: 999px;
+                background: rgba(255, 255, 255, 0.65);
+                border: 1px solid rgba(12, 42, 67, 0.12);
+                backdrop-filter: blur(6px);
+                font-size: 0.85rem;
+                font-weight: 600;
+            }
+
+            .account a {
+                color: #0f6ba8;
+                text-decoration: none;
+                padding: 0.35rem 0.85rem;
+                border-radius: 999px;
+            }
+
+            .account a:hover {
+                background: rgba(255, 255, 255, 0.85);
+            }
+
             @media (max-width: 480px) {
                 main { padding: 4.5rem 1.25rem 3rem; }
             }
         </style>
     </head>
     <body>
+        @include('partials.flash')
+
+        <nav class="account" aria-label="Account">
+            @include('partials.account-links')
+        </nav>
+
         <div class="sky" aria-hidden="true">
             <div class="cloud cloud-a"></div>
             <div class="cloud cloud-b"></div>
@@ -308,6 +341,7 @@
         <footer>
             &copy; Joshua Micallef, {{ date('Y') }} <br>
             OzPAX, an <a href="https://ozsystems.org">OzSystems</a> project <br>
+            <a href="{{ route('credits') }}">Credits</a> <br>
         </footer>
     </body>
 </html>

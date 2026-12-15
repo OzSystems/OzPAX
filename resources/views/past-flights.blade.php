@@ -144,6 +144,7 @@
         </style>
     </head>
     <body>
+        @include('partials.flash')
         <div id="map"></div>
 
         <nav id="map-nav">
@@ -151,6 +152,7 @@
             <a href="{{ route('past-flights') }}" class="active">All History</a>
             <a href="{{ route('recent') }}">Last 8 Weeks</a>
             <a href="{{ route('heatmap') }}">Heatmap</a>
+            @include('partials.account-links')
         </nav>
 
         <div id="stats"></div>

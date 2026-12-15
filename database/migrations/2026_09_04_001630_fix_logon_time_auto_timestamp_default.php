@@ -23,12 +23,21 @@ return new class extends Migration
 {
     public function up(): void
     {
+        // A MariaDB quirk only: SQLite (the test database) never gave these columns that default.
+        if (DB::getDriverName() === 'sqlite') {
+            return;
+        }
+
         DB::statement("ALTER TABLE flight_sessions MODIFY logon_time TIMESTAMP NOT NULL DEFAULT '2000-01-01 00:00:00'");
         DB::statement("ALTER TABLE flights MODIFY logon_time TIMESTAMP NOT NULL DEFAULT '2000-01-01 00:00:00'");
     }
 
     public function down(): void
     {
+        if (DB::getDriverName() === 'sqlite') {
+            return;
+        }
+
         DB::statement('ALTER TABLE flight_sessions MODIFY logon_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP');
         DB::statement('ALTER TABLE flights MODIFY logon_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP');
     }

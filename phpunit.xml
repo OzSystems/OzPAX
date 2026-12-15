@@ -31,6 +31,10 @@
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
+        <!-- Never the real OzSystems: tests that need it set their own (AuthTest) -->
+        <env name="OZSYSTEMS_URL" value=""/>
+        <env name="OZSYSTEMS_CLIENT_ID" value=""/>
+        <env name="OZSYSTEMS_CLIENT_SECRET" value=""/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
     </php>
 </phpunit>
