@@ -56,7 +56,7 @@ return [
 
     // Per-aerodrome ceiling on how many passengers may be simultaneously waiting at any ONE airport of a given tier at once
     'tier_caps' => [
-        1 => 3000,
+        1 => 12000,
         2 => 1000,
         3 => 500,
         4 => 100,
@@ -64,7 +64,7 @@ return [
     ],
 
     // Hard ceiling on total active itineraries (any status except completed/stranded) network-wide at any time.
-    'global_cap' => 14000,
+    'global_cap' => 60000,
 
     // Multiplier on an origin's 8-week-traffic sampling weight, keyed by
     // airports.tier, applied fresh on EVERY independently-drawn itinerary -
@@ -98,8 +98,8 @@ return [
     // still apply normally (see GeneratePassengerItineraries::pickHopBucket).
     // Most real trips are direct or one-stop, so weight it heavily that way.
     'hop_distribution' => [
-        1 => 0.75,
-        2 => 0.20,
+        1 => 0.85,
+        2 => 0.10,
         3 => 0.05,
     ],
 
@@ -133,7 +133,7 @@ return [
 
     // Total new passengers the daily generation job attempts to create,
     // before tier/global headroom and stranding dampening are applied.
-    'daily_generation_target' => 2000,
+    'daily_generation_target' => 4000,
 
     // An itinerary's destination must be at least this far (nm, great-
     // circle) from its origin - a few nautical miles isn't a realistic air-
