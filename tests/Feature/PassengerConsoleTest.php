@@ -105,6 +105,7 @@ class PassengerConsoleTest extends TestCase
     {
         // YSSY -> YMML -> YBRM is a real route, and YMML -> YSSY is busy
         $this->flights('YSSY', 'YMML', 50);
+        $this->flights('YMML', 'YSSY', 50);
         $this->flights('YMML', 'YBRM', 20);
         $this->flights('YSSY', 'YBRM', 20);
 
@@ -235,6 +236,9 @@ class PassengerConsoleTest extends TestCase
             ->assertJsonPath('connections_blocked', null)
             ->assertJsonPath('vias.0.icao', 'YBRM')
             ->assertJsonPath('vias.0.score', 15)
+            ->assertJsonPath('vias.0.first_leg', 20)
+            ->assertJsonPath('vias.0.second_leg', 15)
+            ->assertJsonPath('min_connection_flights', 10)
             ->assertJsonCount(1, 'vias')
             ->assertJsonPath('ruled_out.farther', 1);
 

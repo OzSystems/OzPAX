@@ -168,6 +168,18 @@ class PassengerBoardingTest extends TestCase
         $this->assertSame(20, $byHop[2]['YMHB']);
     }
 
+    public function test_a_connecting_leg_must_be_flown_the_passengers_way(): void
+    {
+        $this->flights('YSSY', 'YMML', 20);
+        $this->flights('YMHB', 'YMML', 20); // busy, but only ever flown north
+
+        $graph = app(TrafficGraphService::class);
+        $graph->refresh();
+
+        $this->assertSame(0, $graph->widestPath('YSSY', 'YMHB'), 'no itinerary is made along it');
+        $this->assertNotBoarded($this->waitingPassenger('YMHB'), 'YMML');
+    }
+
     private function flights(string $a, string $b, int $count): void
     {
         $rows = [];

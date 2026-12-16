@@ -538,8 +538,13 @@ function selectionFocus() {
     };
 }
 
-function optionLine(a, b, part, score) {
-    return { type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircleArc(a, b, 32) }, properties: { part, score } };
+// label: what the leg's midpoint says on the map - how often it's been flown
+function optionLine(a, b, part, score, label) {
+    return { type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircleArc(a, b, 32) }, properties: { part, score, label } };
+}
+
+function legLabel(flights) {
+    return `${fmt(flights)} ${flights === 1 ? 'flight' : 'flights'}`;
 }
 
 function buildOptionLines(options) {
@@ -549,12 +554,17 @@ function buildOptionLines(options) {
     const features = [];
 
     // The direct route only if it has ever been flown - a passenger can still wait for one that never comes
-    if (here && there && options.direct.flights > 0) features.push(optionLine(here, there, 'direct', options.direct.flights));
+    if (here && there && options.direct.flights > 0) {
+        features.push(optionLine(here, there, 'direct', options.direct.flights, `${legLabel(options.direct.flights)} direct`));
+    }
 
     for (const via of options.vias) {
         const stop = at(via.icao);
         if (!here || !stop || !there) continue;
-        features.push(optionLine(here, stop, 'hop', via.score), optionLine(stop, there, 'hop', via.score));
+        features.push(
+            optionLine(here, stop, 'hop', via.score, legLabel(via.first_leg)),
+            optionLine(stop, there, 'hop', via.score, legLabel(via.second_leg)),
+        );
     }
 
     return { type: 'FeatureCollection', features };
@@ -581,8 +591,14 @@ function optionsPanelHtml(detail, o) {
     } else if (o.vias.length === 0) {
         connections = `<span class="panel-muted">No stop on the network gets them closer with a way on to ${esc(o.destination)}.</span>`;
     } else {
-        connections = o.vias.map((v) => `<div class="row"><span>${legendDot(OPTION_HOP_COLOR)}via <strong>${esc(v.icao)}</strong>${v.tier ? ` <span class="panel-muted">T${v.tier}</span>` : ''}</span><span class="num" title="weakest leg">${fmt(v.score)}</span></div>`
-            + `<div class="row indent panel-muted"><span>${fmt(v.first_leg)} → ${fmt(v.second_leg)} flights in 8 weeks${nowFlights(v.on_ground)}</span></div>`).join('');
+        // Each leg on its own line, with the flights flown that way
+        const leg = (from, to, flights) => `<div class="row indent"><span>${esc(from)} → ${esc(to)}</span><span class="num">${fmt(flights)}</span></div>`;
+
+        connections = o.vias.map((v) => `<div class="row"><span>${legendDot(OPTION_HOP_COLOR)}via <strong>${esc(v.icao)}</strong>${v.tier ? ` <span class="panel-muted">T${v.tier}</span>` : ''}</span></div>`
+            + leg(o.current, v.icao, v.first_leg)
+            + leg(v.icao, o.destination, v.second_leg)
+            + (v.on_ground.length ? `<div class="row indent panel-muted"><span>${nowFlights(v.on_ground).replace(' · ', '')}</span></div>` : '')).join('')
+            + `<div class="row panel-muted" style="margin-top:4px"><span>Flights flown that way in 8 weeks - a connection needs ${fmt(o.min_connection_flights)} on each leg.</span></div>`;
     }
 
     const ruledOut = Object.entries(o.ruled_out ?? {});
@@ -1171,6 +1187,26 @@ map.on('load', async () => {
         layout: { 'line-cap': 'round' },
         paint: { 'line-color': OPTION_DIRECT_COLOR, 'line-width': 3.2, 'line-opacity': 0.95 },
     }, 'airports-glow');
+
+    // How often each option leg has been flown, at its midpoint
+    map.addLayer({
+        id: 'passenger-options-labels',
+        type: 'symbol',
+        source: 'passenger-options',
+        layout: {
+            'symbol-placement': 'line-center',
+            'text-field': ['get', 'label'],
+            'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+            'text-size': 11.5,
+            'text-allow-overlap': true,
+            'text-ignore-placement': true,
+        },
+        paint: {
+            'text-color': ['match', ['get', 'part'], 'direct', OPTION_DIRECT_COLOR, '#EEF2FB'],
+            'text-halo-color': 'rgba(5, 12, 24, 0.95)',
+            'text-halo-width': 2,
+        },
+    });
 
     // The selected passenger's trip (see buildPassengerRoute): flown solid,
     // the flight they're on dashed ahead of the aircraft, the rest dotted.

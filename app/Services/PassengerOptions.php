@@ -36,12 +36,10 @@ class PassengerOptions
         $legs = PassengerFlightHistory::where('passenger_id', $passenger->id)->count();
         $maxHops = (int) config('passengers.max_hops');
         $hopsLeft = $maxHops - $legs - 1;
-        // What the panel shows: flights flown the passenger's way, the only ones a direct itinerary is made from
-        // (min_direct_flights). Holding out for a direct flight still goes by both ways, as the boarding engine does.
-        $directional = $this->graph->directionalWeights();
-        $directFlights = (int) ($directional[$current][$destination] ?? 0);
-        $otherWay = (int) ($directional[$destination][$current] ?? 0);
-        $bothWays = (int) ($fromHere[$destination] ?? 0);
+        // Every count is of flights flown the passenger's way (see TrafficGraphService::edgeWeights). The other way
+        // is only shown, so it's clear when a route is flown, just not their way.
+        $directFlights = (int) ($fromHere[$destination] ?? 0);
+        $otherWay = (int) ($edges[$destination][$current] ?? 0);
         $threshold = (int) config('passengers.direct_flight_threshold');
         $minConnectionFlights = (int) config('passengers.min_connection_flights');
 
@@ -54,7 +52,7 @@ class PassengerOptions
         $connectionsBlocked = match (true) {
             $hopsLeft < 1 => "Has taken {$legs} of {$maxHops} flights, so only a flight straight to {$destination} will do.",
             $tier1Pair => "{$current} and {$destination} are both Tier 1, so waits for a direct flight.",
-            $bothWays >= $threshold => "{$bothWays} flights between {$current} and {$destination} in 8 weeks (at least {$threshold}), so waits for a direct flight.",
+            $directFlights >= $threshold => "{$directFlights} direct flights {$current} → {$destination} in 8 weeks (at least {$threshold}), so waits for a direct flight.",
             default => null,
         };
 
@@ -137,6 +135,7 @@ class PassengerOptions
             'destination' => $destination,
             'legs' => $legs,
             'max_hops' => $maxHops,
+            'min_connection_flights' => $minConnectionFlights,
             'direct' => ['flights' => $directFlights, 'other_way' => $otherWay, 'on_ground' => $onGroundNow->where('arr', $destination)->pluck('callsign')->values()],
             'connections_blocked' => $connectionsBlocked,
             'vias' => array_map(fn (array $via) => $via + [
