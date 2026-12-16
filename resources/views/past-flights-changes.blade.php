@@ -4,15 +4,22 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
 
-        <title>{{ config('app.name', 'OzPAX') }} &mdash; Reroute Changes</title>
+        <title>OzPax &mdash; Reroute Changes</title>
+
+        @include('partials.brand-head')
+
+        <link rel="preconnect" href="https://fonts.bunny.net">
+
+        <link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600,700" rel="stylesheet">
+
 
         <style>
             body {
                 margin: 0;
                 padding: 2rem;
-                font-family: ui-sans-serif, system-ui, sans-serif;
-                background: #0c1420;
-                color: #e2e8f0;
+                font-family: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+                background: #060A13;
+                color: #EEF2FB;
             }
 
             h1 {
@@ -37,11 +44,11 @@
             th, td {
                 text-align: left;
                 padding: 0.5rem 1rem;
-                border-bottom: 1px solid #1e293b;
+                border-bottom: 1px solid #1B2335;
             }
 
             th {
-                color: #94a3b8;
+                color: #8590A8;
                 font-weight: 600;
                 text-transform: uppercase;
                 font-size: 0.75rem;
@@ -58,8 +65,8 @@
             }
 
             button {
-                background: #38bdf8;
-                color: #0c1420;
+                background: #FF8A5B;
+                color: #060A13;
                 border: none;
                 padding: 0.6rem 1.2rem;
                 border-radius: 0.4rem;
@@ -68,16 +75,21 @@
             }
 
             button:hover {
-                background: #7dd3fc;
+                background: #FFA27D;
             }
 
             p.hint {
-                color: #94a3b8;
+                color: #8590A8;
                 max-width: 40rem;
             }
+
+            .brand-back { display: inline-flex; align-items: center; gap: 8px; color: #EEF2FB; text-decoration: none; font-weight: 600; font-size: 15px; margin-bottom: 18px; }
+            .brand-back:hover { color: #FF8A5B; }
+            .brand-back .brand-mark { width: 26px; height: 26px; }
         </style>
     </head>
     <body>
+        <a class="brand-back" href="{{ route('console.index') }}">@include('partials.brand-mark', ['on' => 'dark']) OzPax console</a>
         <h1>Rerouted airports</h1>
 
         @if (session('status'))

@@ -5,17 +5,19 @@
  */
 
 :root {
-    --map-bg: #050b16;
-    --glass: rgba(9, 18, 34, 0.72);
-    --glass-strong: rgba(9, 18, 34, 0.86);
-    --glass-edge: rgba(148, 197, 255, 0.14);
-    --ink: #e6f0fb;
-    --text: #c3d3e6;
-    --muted: #8aa1ba;
-    --faint: #5c7591;
-    --rule: rgba(148, 197, 255, 0.12);
+    --map-bg: #060A13;
+    --glass: rgba(10, 15, 28, 0.76);
+    --glass-strong: rgba(10, 15, 28, 0.9);
+    --glass-edge: rgba(238, 242, 251, 0.10);
+    --ink: #EEF2FB;
+    --text: #C7CEDD;
+    --muted: #8590A8;
+    --faint: #5B6578;
+    --rule: rgba(238, 242, 251, 0.09);
     --sky: #38bdf8;
     --sky-deep: #0a6cb8;
+    /* The brand accent (the lower arc of the OzPax mark) - for the interface, not for data */
+    --coral: #FF8A5B;
     --amber: #fbbf24;
     --sans: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
     --shadow: 0 12px 40px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
@@ -85,7 +87,7 @@ html, body {
 }
 
 #stats .heading a {
-    color: var(--sky);
+    color: var(--coral);
     text-decoration: none;
 }
 
@@ -129,7 +131,7 @@ a.icao,
 }
 
 a.icao:hover {
-    color: var(--sky);
+    color: var(--coral);
 }
 
 /* Headline counters at the top of a panel */
@@ -142,7 +144,7 @@ a.icao:hover {
 }
 
 .tile {
-    background: rgba(56, 189, 248, 0.07);
+    background: rgba(238, 242, 251, 0.04);
     border: 1px solid var(--rule);
     border-radius: 12px;
     padding: 8px 10px;
@@ -186,7 +188,7 @@ a.icao:hover {
     inset: 2px auto 2px 0;
     width: var(--share, 0%);
     border-radius: 7px;
-    background: linear-gradient(90deg, rgba(56, 189, 248, 0.2), rgba(56, 189, 248, 0.05));
+    background: linear-gradient(90deg, rgba(238, 242, 251, 0.12), rgba(238, 242, 251, 0.03));
     z-index: -1;
 }
 
@@ -269,28 +271,13 @@ table.top-airports tr:hover td {
     border-radius: 999px;
     color: var(--ink);
     text-decoration: none;
-    font: 700 17px/1 var(--sans);
+    font: 600 17px/1 var(--sans);
     letter-spacing: -0.02em;
 }
 
-#map-nav .brand span {
-    color: var(--sky);
-}
-
-#map-nav .brand .mark {
+#map-nav .brand .brand-mark {
     width: 30px;
     height: 30px;
-    border-radius: 50%;
-    background: linear-gradient(135deg, #1ea7ff, #0a6cb8);
-    display: grid;
-    place-items: center;
-    box-shadow: 0 0 18px rgba(30, 167, 255, 0.45);
-}
-
-#map-nav .brand .mark svg {
-    width: 17px;
-    height: 17px;
-    fill: #fff;
 }
 
 #map-nav .links {
@@ -329,9 +316,9 @@ table.top-airports tr:hover td {
 }
 
 #map-nav .links a.active {
-    color: #04223a;
-    background: linear-gradient(135deg, #7dd3fc, #38bdf8);
-    box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+    color: #060A13;
+    background: var(--coral);
+    box-shadow: 0 0 16px rgba(255, 138, 91, 0.3);
 }
 
 #map-nav .live-dot {
@@ -459,7 +446,7 @@ table.top-airports tr:hover td {
 
 #stats, #travelled-panel, #passenger-panel, .mapboxgl-popup-content {
     scrollbar-width: thin;
-    scrollbar-color: rgba(148, 197, 255, 0.25) transparent;
+    scrollbar-color: rgba(238, 242, 251, 0.2) transparent;
 }
 
 /* ---- Small screens: the nav scrolls, panels shrink to the bottom ---- */
@@ -507,7 +494,7 @@ table.top-airports tr:hover td {
 
 /* A ranked table row with its share drawn as a bar across the row */
 tr.bar-tr {
-    background: linear-gradient(90deg, rgba(56, 189, 248, 0.16), rgba(56, 189, 248, 0.04) var(--share, 0%), transparent var(--share, 0%));
+    background: linear-gradient(90deg, rgba(238, 242, 251, 0.10), rgba(238, 242, 251, 0.03) var(--share, 0%), transparent var(--share, 0%));
 }
 
 tr.bar-tr td:first-child {

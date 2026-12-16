@@ -26,7 +26,7 @@ const map = createMap('map');
 let flightsData = emptyCollection(); // airborne only - what's actually drawn as map icons
 let groundFlights = []; // on-the-ground sessions, surfaced only via airport popups
 let airportsData = emptyCollection();
-let selection = null; // { type: 'airport', icao } | { type: 'aircraft', callsign } | { type: 'passenger', detail }
+let selection = null; // { type: 'airport', icao } | { type: 'aircraft', callsign } | { type: 'passenger', detail } | { type: 'options', detail, options }
 let polledAt = performance.now();
 let polledFlights = []; // the last poll's airborne features, the glide's starting points
 
@@ -45,6 +45,14 @@ const UNTRACKED_COLOR = '#64748b';
 
 // The selected passenger's trip: amber, the colour of every "passengers" badge.
 const PASSENGER_ROUTE_COLOR = '#fbbf24';
+
+// Set by live.blade.php for Developers and Lead Developers: picking passengers from an airport and visualising
+// their options. The endpoints check the role themselves - this only decides what's offered.
+const IS_DEVELOPER = document.querySelector('meta[name="ozpax-developer"]') !== null;
+
+// A passenger's options: the direct route and each connecting stop (see PassengerOptions)
+const OPTION_DIRECT_COLOR = '#FF8A5B';
+const OPTION_HOP_COLOR = '#EEF2FB';
 
 // Names come from an outside source (randomuser.me): never put them into the page as markup.
 function esc(value) {
@@ -192,6 +200,13 @@ function applySelection() {
         map.getSource('passenger-route')?.setData(emptyCollection());
     }
 
+    if (selection?.type !== 'options') {
+        map.getSource('passenger-options')?.setData(emptyCollection());
+    }
+
+    // Shows or hides everything for an options view (selectionFocus) - and puts it all back after one
+    applyLayerSettings();
+
     if (!selection) {
         map.getSource('airport-links')?.setData(emptyCollection());
         setLinksVisible(false);
@@ -211,6 +226,15 @@ function applySelection() {
             'case', ['in', ['get', 'callsign'], ['literal', callsigns]], 1, 0.2,
         ]);
         setAirportEmphasis(['case', isIt, 0.95, 0.25], ['case', isIt, 3, 1], ['case', isIt, 0.35, 0.04]);
+        return;
+    }
+
+    if (selection.type === 'options') {
+        map.getSource('airport-links')?.setData(emptyCollection());
+        setLinksVisible(false);
+        map.getSource('passenger-options')?.setData(buildOptionLines(selection.options));
+        map.setPaintProperty('live-flights-symbols', 'icon-opacity', 1);
+        setAirportEmphasis(0.95, 2, 0.3);
         return;
     }
 
@@ -301,7 +325,7 @@ function glide() {
 // to (config('passengers.tier_caps')) waiting passengers, far too many to
 // list individually. Per-passenger click-through lives on the aircraft
 // popup instead, where the list is naturally bounded by real seat counts.
-function passengersSectionHtml(passengersJson) {
+function passengersSectionHtml(passengersJson, icao) {
     if (!passengersJson) {
         return popupSection('Passengers waiting', `<span class="panel-muted">Nobody waiting here</span>`);
     }
@@ -310,11 +334,15 @@ function passengersSectionHtml(passengersJson) {
     const destinations = (data.byDestination ?? []).sort((a, b) => b.count - a.count);
     const top = destinations[0]?.count ?? 1;
     const rows = destinations.slice(0, 8)
-        .map((d) => `<div class="bar-row" style="--share:${Math.round((d.count / top) * 100)}%"><span>→ ${esc(d.icao)}${d.tier ? ` <span class="panel-muted">T${d.tier}</span>` : ''}</span><span class="num">${fmt(d.count)}</span></div>`)
+        .map((d) => `<div class="bar-row" style="--share:${Math.round((d.count / top) * 100)}%"><span>→ ${IS_DEVELOPER ? `<a href="#" class="random-pax" data-icao="${esc(icao)}" data-destination="${esc(d.icao)}" title="Open a random passenger going here">${esc(d.icao)}</a>` : esc(d.icao)}${d.tier ? ` <span class="panel-muted">T${d.tier}</span>` : ''}</span><span class="num">${fmt(d.count)}</span></div>`)
         .join('');
     const more = destinations.length > 8 ? `<div class="row panel-muted"><span>and ${destinations.length - 8} more destinations</span></div>` : '';
 
-    return popupSection(`Passengers waiting · ${fmt(data.total)}`, rows + more);
+    const pick = IS_DEVELOPER
+        ? `<div class="row"><a href="#" class="random-pax" data-icao="${esc(icao)}">Open a random passenger &#9656;</a></div>`
+        : '';
+
+    return popupSection(`Passengers waiting · ${fmt(data.total)}`, rows + more + pick);
 }
 
 // A small "view list" link that opens the full sortable manifest table for
@@ -382,7 +410,7 @@ function airportPopupHtml(p) {
             + `<div class="row"><span>${legendDot(DEPARTURE_COLOR)}Departed${depNote}</span><span class="num">${p.departures}</span></div>`
             + `<div class="row"><span>${legendDot(ARRIVAL_COLOR)}Inbound${arrNote}</span><span class="num">${p.arrivals}</span></div>`)
         + groundAircraftSectionHtml(p.icao)
-        + passengersSectionHtml(p.passengers_json);
+        + passengersSectionHtml(p.passengers_json, p.icao);
 }
 
 function aircraftPopupHtml(p) {
@@ -394,7 +422,7 @@ function aircraftPopupHtml(p) {
     if (!p.connected_on_ground) {
         return popupTitle(esc(p.callsign), esc(p.aircraft ?? ''))
             + flightLine + speeds
-            + popupSection('Passengers', `<span class="panel-muted">Connected in the air, so not tracked by OzPAX</span>`);
+            + popupSection('Passengers', `<span class="panel-muted">Connected in the air, so not tracked by OzPax</span>`);
     }
 
     const count = p.manifest_count ?? 0;
@@ -493,6 +521,131 @@ document.addEventListener('click', (e) => {
     renderManifestTable();
 });
 
+// --- A passenger's options (developers) ---
+
+/**
+ * While a passenger's options are on show, the map shows only them: the airports on any of the routes, and the
+ * aircraft flying one of those legs right now. Read by applyLayerSettings; null otherwise.
+ */
+function selectionFocus() {
+    if (selection?.type !== 'options') return null;
+
+    const { options } = selection;
+
+    return {
+        icaos: [options.current, options.destination, ...options.vias.map((v) => v.icao)],
+        callsigns: options.airborne,
+    };
+}
+
+function optionLine(a, b, part, score) {
+    return { type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircleArc(a, b, 32) }, properties: { part, score } };
+}
+
+function buildOptionLines(options) {
+    const at = (icao) => options.coords?.[icao] ?? airportCoords(icao);
+    const here = at(options.current);
+    const there = at(options.destination);
+    const features = [];
+
+    // The direct route only if it has ever been flown - a passenger can still wait for one that never comes
+    if (here && there && options.direct.flights > 0) features.push(optionLine(here, there, 'direct', options.direct.flights));
+
+    for (const via of options.vias) {
+        const stop = at(via.icao);
+        if (!here || !stop || !there) continue;
+        features.push(optionLine(here, stop, 'hop', via.score), optionLine(stop, there, 'hop', via.score));
+    }
+
+    return { type: 'FeatureCollection', features };
+}
+
+const RULED_OUT_TEXT = {
+    international: 'international',
+    below_hop_tier: 'too quiet to connect at',
+    weak_leg: 'leg flown too rarely',
+    farther: 'farther from the destination',
+    no_onward_route: 'no way on from there',
+};
+
+function optionsPanelHtml(detail, o) {
+    const nowFlights = (callsigns) => (callsigns.length ? ` · <strong>on the ground now: ${callsigns.map(esc).join(', ')}</strong>` : '');
+    const direct = `<div class="row"><span>${legendDot(OPTION_DIRECT_COLOR)}<strong>Direct to ${esc(o.destination)}</strong></span><span class="num">${fmt(o.direct.flights)}</span></div>`
+        + `<div class="row indent panel-muted"><span>${o.direct.flights > 0 ? 'flights in 8 weeks' : 'no direct flight in 8 weeks'}${nowFlights(o.direct.on_ground)}</span></div>`;
+
+    let connections;
+
+    if (o.connections_blocked) {
+        connections = `<span class="panel-muted">${esc(o.connections_blocked)}</span>`;
+    } else if (o.vias.length === 0) {
+        connections = `<span class="panel-muted">No stop on the network gets them closer with a way on to ${esc(o.destination)}.</span>`;
+    } else {
+        connections = o.vias.map((v) => `<div class="row"><span>${legendDot(OPTION_HOP_COLOR)}via <strong>${esc(v.icao)}</strong>${v.tier ? ` <span class="panel-muted">T${v.tier}</span>` : ''}</span><span class="num" title="weakest leg">${fmt(v.score)}</span></div>`
+            + `<div class="row indent panel-muted"><span>${fmt(v.first_leg)} → ${fmt(v.second_leg)} flights in 8 weeks${nowFlights(v.on_ground)}</span></div>`).join('');
+    }
+
+    const ruledOut = Object.entries(o.ruled_out ?? {});
+    const ruledOutHtml = ruledOut.length
+        ? `<div class="row panel-muted" style="margin-top:6px"><span>Not stops: ${ruledOut.map(([why, n]) => `${n} ${esc(RULED_OUT_TEXT[why] ?? why)}`).join(', ')}</span></div>`
+        : '';
+
+    return closeButtonHtml()
+        + `<div class="panel-header"><strong>${esc(detail.name)}</strong><br><span class="panel-muted">Options from ${esc(o.current)} to ${esc(o.destination)} · ${o.legs} of ${o.max_hops} flights taken</span></div>`
+        + panelSection('Direct', direct)
+        + panelSection(`Connections · ${o.vias.length}`, connections + ruledOutHtml)
+        + panelSection('Map', `<span class="panel-muted">Showing only these airports, and aircraft flying these legs now.</span><br><a href="#" class="options-back" data-id="${Number(detail.id)}">Back to the passenger &#9666;</a>`);
+}
+
+function showPassengerOptions(id) {
+    const panel = document.getElementById('passenger-panel');
+    const detail = selection?.type === 'passenger' ? selection.detail : null;
+    if (!panel || !detail?.options_url) return;
+
+    fetchJson(detail.options_url).then((options) => {
+        panel.innerHTML = optionsPanelHtml(detail, options);
+        panel.hidden = false;
+        bindPanelClose(panel, () => clearSelection());
+
+        selection = { type: 'options', detail, options };
+        applySelection();
+
+        const points = [options.current, options.destination, ...options.vias.map((v) => v.icao)]
+            .map((icao) => options.coords?.[icao] ?? airportCoords(icao))
+            .filter(Boolean);
+        if (points.length > 1) {
+            const bounds = points.reduce((b, p) => b.extend(p), new mapboxgl.LngLatBounds(points[0], points[0]));
+            map.fitBounds(bounds, { padding: { top: 110, bottom: 60, left: 300, right: 380 }, maxZoom: 6.5, duration: 1200 });
+        }
+    });
+}
+
+document.addEventListener('click', (e) => {
+    const link = e.target.closest('.options-link');
+    if (!link) return;
+    e.preventDefault();
+    showPassengerOptions(link.dataset.id);
+});
+
+document.addEventListener('click', (e) => {
+    const link = e.target.closest('.options-back');
+    if (!link) return;
+    e.preventDefault();
+    selectPassenger(link.dataset.id);
+});
+
+// From an airport's popup: open a random passenger waiting there (for one destination, or any)
+document.addEventListener('click', (e) => {
+    const link = e.target.closest('.random-pax');
+    if (!link) return;
+    e.preventDefault();
+
+    const params = link.dataset.destination ? `?destination=${encodeURIComponent(link.dataset.destination)}` : '';
+    fetchJson(`/flights/live/airports/${encodeURIComponent(link.dataset.icao)}/random-passenger${params}`)
+        .then((found) => {
+            if (found?.id) selectPassenger(found.id);
+        })
+        .catch(() => {});
+});
 const ENDED_STATUSES = ['completed', 'stranded', 'cancelled'];
 
 function passengerCoords(detail, icao) {
@@ -591,11 +744,16 @@ function passengerDetailHtml(d) {
         ? panelSection('Console', `<a class="console-link" href="${esc(d.console_url)}">Why they boarded what they did &#9656;</a>`)
         : '';
 
+    const optionsSection = d.options_url
+        ? panelSection('Developer', `<a href="#" class="options-link" data-id="${Number(d.id)}">Visualise all options &#9656;</a>`)
+        : '';
+
     return closeButtonHtml()
         + `<div class="panel-header"><strong>${esc(d.name)}</strong><br><span class="panel-muted">${esc(d.origin)} → ${esc(d.destination)}</span></div>`
         + `<span class="status-pill ${esc(d.status)}">${status}</span>`
         + panelSection(`Journey · ${flown} ${flown === 1 ? 'flight' : 'flights'} flown`, `<ul class="journey">${stops.join('')}</ul>`)
-        + consoleSection;
+        + consoleSection
+        + optionsSection;
 }
 
 function selectPassenger(id) {
@@ -829,24 +987,29 @@ function setFilter(layerId, filter) {
 
 function applyLayerSettings() {
     const s = layerSettings;
-    const tierFilter = ['in', ['coalesce', ['get', 'tier'], 5], ['literal', s.tiers]];
-    const trackedOnly = s.untracked ? null : ['==', ['get', 'connected_on_ground'], true];
+    const focus = selectionFocus();
+    const tierFilter = focus
+        ? ['in', ['get', 'icao'], ['literal', focus.icaos]]
+        : ['in', ['coalesce', ['get', 'tier'], 5], ['literal', s.tiers]];
+    const trackedOnly = focus
+        ? ['in', ['get', 'callsign'], ['literal', focus.callsigns]]
+        : (s.untracked ? null : ['==', ['get', 'connected_on_ground'], true]);
     const withTracked = (filter) => (trackedOnly ? ['all', filter, trackedOnly] : filter);
 
     for (const id of ['airports-glow', 'airports-circles']) {
-        setVisible(id, s.airports);
+        setVisible(id, s.airports || focus !== null);
         setFilter(id, tierFilter);
         if (map.getLayer(id)) map.setPaintProperty(id, 'circle-color', s.tierColours ? TIER_COLORS : NEUTRAL_AIRPORT_COLOR);
     }
 
-    setVisible('airports-labels', s.airportLabels);
+    setVisible('airports-labels', s.airportLabels || focus !== null);
     setFilter('airports-labels', tierFilter);
     setVisible('airports-passenger-badge', s.waitingBadges);
     setFilter('airports-passenger-badge', ['all', ['>', ['get', 'passengers_total'], 0], tierFilter]);
 
-    setVisible('live-flights-symbols', s.aircraft);
+    setVisible('live-flights-symbols', s.aircraft || focus !== null);
     setFilter('live-flights-symbols', trackedOnly);
-    setVisible('live-flights-labels', s.aircraft && s.callsigns);
+    setVisible('live-flights-labels', (s.aircraft && s.callsigns) || focus !== null);
     setFilter('live-flights-labels', trackedOnly);
     setVisible('live-flights-passenger-badge', s.aircraft && s.aircraftBadges);
     setFilter('live-flights-passenger-badge', withTracked(['>', ['get', 'manifest_count'], 0]));
@@ -957,6 +1120,30 @@ map.on('load', async () => {
         filter: ['==', ['get', 'part'], 'ahead'],
         layout: { visibility: 'none' },
         paint: { 'line-color': linkColor, 'line-width': 1.6, 'line-opacity': 0.8, 'line-dasharray': [2, 2] },
+    }, 'airports-glow');
+
+    // A passenger's options (see buildOptionLines): the direct route solid coral, each connection dashed, thicker
+    // the stronger its weakest leg.
+    map.addSource('passenger-options', { type: 'geojson', data: emptyCollection() });
+    map.addLayer({
+        id: 'passenger-options-hops',
+        type: 'line',
+        source: 'passenger-options',
+        filter: ['==', ['get', 'part'], 'hop'],
+        paint: {
+            'line-color': OPTION_HOP_COLOR,
+            'line-opacity': 0.75,
+            'line-width': ['interpolate', ['linear'], ['get', 'score'], 0, 1.2, 50, 2.4, 200, 4],
+            'line-dasharray': [2, 1.6],
+        },
+    }, 'airports-glow');
+    map.addLayer({
+        id: 'passenger-options-direct',
+        type: 'line',
+        source: 'passenger-options',
+        filter: ['==', ['get', 'part'], 'direct'],
+        layout: { 'line-cap': 'round' },
+        paint: { 'line-color': OPTION_DIRECT_COLOR, 'line-width': 3.2, 'line-opacity': 0.95 },
     }, 'airports-glow');
 
     // The selected passenger's trip (see buildPassengerRoute): flown solid,

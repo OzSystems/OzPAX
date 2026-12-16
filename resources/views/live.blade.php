@@ -2,6 +2,9 @@
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
         @include('partials.map-head', ['title' => 'Live Map'])
+        @can('developer')
+            <meta name="ozpax-developer" content="1">
+        @endcan
 
         <style>
             #travelled-panel {
@@ -53,7 +56,7 @@
             }
 
             a.pax-link:hover {
-                color: var(--sky);
+                color: var(--coral);
             }
 
             #passenger-panel {
@@ -134,7 +137,7 @@
                 height: 10px;
                 border-radius: 50%;
                 background: var(--sky);
-                box-shadow: 0 0 0 3px rgba(9, 18, 34, 0.9);
+                box-shadow: 0 0 0 3px rgba(10, 15, 28, 0.9);
             }
 
             .journey li.ahead::before {
@@ -146,7 +149,7 @@
 
             .journey li.current::before {
                 background: var(--amber);
-                box-shadow: 0 0 0 3px rgba(9, 18, 34, 0.9), 0 0 8px rgba(251, 191, 36, 0.7);
+                box-shadow: 0 0 0 3px rgba(10, 15, 28, 0.9), 0 0 8px rgba(251, 191, 36, 0.7);
             }
 
             /* Map layers, at the foot of the stats panel */
@@ -206,7 +209,7 @@
             }
 
             .layer-toggle input {
-                accent-color: var(--sky);
+                accent-color: var(--coral);
                 margin: 0;
             }
 
@@ -224,7 +227,7 @@
             a.layers-reset {
                 display: inline-block;
                 margin-top: 8px;
-                color: var(--sky);
+                color: var(--coral);
                 font-size: 12px;
                 text-decoration: none;
             }
@@ -250,7 +253,7 @@
 
             a.manifest-link,
             a.console-link {
-                color: var(--sky);
+                color: var(--coral);
                 text-decoration: none;
                 font-size: 12px;
                 font-weight: 600;
@@ -278,7 +281,7 @@
                 border-bottom: 1px solid var(--rule);
                 position: sticky;
                 top: -14px;
-                background: rgba(9, 18, 34, 0.96);
+                background: rgba(10, 15, 28, 0.96);
             }
 
             .pax-table th:hover {

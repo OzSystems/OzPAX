@@ -122,7 +122,7 @@ export function emptyCollection() {
 
 // Shared so that route-line colors and their popup legends always match.
 export const DEPARTURE_COLOR = '#38bdf8';
-export const ARRIVAL_COLOR = '#f97316';
+export const ARRIVAL_COLOR = '#FF8A5B'; // the brand coral
 
 export function legendDot(color) {
     return `<span class="dot" style="background:${color};color:${color};"></span>`;

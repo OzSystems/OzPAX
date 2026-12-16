@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="OzPax">
+  <rect width="32" height="32" rx="7" fill="#060A13"/>
+  <path d="M6.02 13.88A10.2 10.2 0 0 1 25.98 13.88" fill="none" stroke="#EEF2FB" stroke-width="2.8" stroke-linecap="round"/>
+  <path d="M25.98 18.12A10.2 10.2 0 0 1 6.02 18.12" fill="none" stroke="#FF8A5B" stroke-width="2.8" stroke-linecap="round"/>
+  <g transform="translate(16 16) scale(0.8214)"><g transform="translate(0 -.4) scale(.9)"><circle cy="-3.3" r="2.5" fill="#EEF2FB"/><path d="M-5.2 5.4C-5.2 2.4-2.9.6 0 .6C2.9.6 5.2 2.4 5.2 5.4C5.2 6.2 4.6 6.6 4 6.6H-4C-4.6 6.6-5.2 6.2-5.2 5.4Z" fill="#EEF2FB"/></g></g>
+</svg>

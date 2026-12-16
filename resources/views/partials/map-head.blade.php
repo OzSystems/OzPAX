@@ -2,8 +2,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="mapbox-token" content="{{ config('services.mapbox.token') }}">
-<meta name="theme-color" content="#050b16">
-<title>{{ config('app.name', 'OzPAX') }} &mdash; {{ $title }}</title>
+<title>OzPax &mdash; {{ $title }}</title>
+@include('partials.brand-head', ['ogTitle' => 'OzPax - '.$title])
 <link rel="preconnect" href="https://fonts.bunny.net">
 <link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600,700" rel="stylesheet">
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.9.0/mapbox-gl.css" rel="stylesheet">

@@ -5,15 +5,18 @@
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="robots" content="noindex">
 
-        <title>My stats &mdash; {{ config('app.name', 'OzPAX') }}</title>
+        <title>My stats &mdash; OzPax</title>
+
+        @include('partials.brand-head')
 
         <link rel="preconnect" href="https://fonts.bunny.net">
         <link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600,700" rel="stylesheet">
 
         <style>
             :root {
-                --ink: #073657; --text: #2c5975; --muted: #5a7d94; --rule: #d3e6f3; --tint: #eef7fd; --card: #ffffff;
-                --bg: #f4f9fd; --accent: #0a6cb8; --sky: #1ea7ff; --good: #177245;
+                --ink: #0A0F1C; --text: #3A4458; --muted: #6B7489; --rule: #E1E6F0; --tint: #F1F4FA; --card: #ffffff;
+                --bg: #F5F7FB; --accent: #D4430C; --sky: #FF8A5B; --good: #177245;
+                --navy: #060A13; --paper: #EEF2FB;
                 --sans: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
                 --measure: 1180px;
                 color-scheme: light;
@@ -26,23 +29,21 @@
             .wrap { width: 100%; max-width: var(--measure); margin: 0 auto; padding-inline: max(24px, env(safe-area-inset-left, 0px)); }
 
             /* The welcome page's sky, as a band across the top */
-            .top { background: radial-gradient(circle at 15% 0%, #eaf7ff 0%, #cdeeff 30%, #8fd3ff 65%, #4fb3f0 100%); color: var(--ink); }
+            .top { background: radial-gradient(ellipse 70% 120% at 15% 0%, rgba(238, 242, 251, .07), transparent 60%), radial-gradient(ellipse 50% 90% at 100% 100%, rgba(255, 138, 91, .10), transparent 60%), var(--navy); color: var(--paper); }
             .bar-top { display: flex; align-items: center; gap: 24px; height: 64px; }
-            .brand { display: inline-flex; align-items: center; gap: 10px; font: 700 20px/1 var(--sans); letter-spacing: -.02em; text-decoration: none; color: var(--ink); }
-            .brand span { color: var(--accent); }
-            .brand .mark { width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, #1ea7ff, #0a6cb8); display: grid; place-items: center; }
-            .brand .mark svg { width: 18px; height: 18px; fill: #fff; }
+            .brand { display: inline-flex; align-items: center; gap: 10px; font: 600 20px/1 var(--sans); letter-spacing: -.02em; text-decoration: none; color: var(--paper); }
+            .brand .brand-mark { width: 32px; height: 32px; }
             .links { display: flex; gap: 4px; margin-left: auto; font-size: 14.5px; font-weight: 600; }
-            .links a { text-decoration: none; padding: 6px 12px; border-radius: 999px; color: #14547f; }
-            .links a:hover { background: rgba(255, 255, 255, .5); }
-            .links a.active { background: rgba(255, 255, 255, .8); color: var(--ink); }
+            .links a { text-decoration: none; padding: 6px 12px; border-radius: 999px; color: #C7CEDD; }
+            .links a:hover { background: rgba(238, 242, 251, .08); color: var(--paper); }
+            .links a.active { background: rgba(238, 242, 251, .12); color: var(--paper); }
             .intro { padding: 28px 0 34px; }
-            .intro h1 { margin: 0; font-size: clamp(32px, 4.4vw, 50px); line-height: 1.05; letter-spacing: -.03em; font-weight: 700; }
-            .intro p { margin: 10px 0 0; font-size: 17px; color: #14547f; max-width: 46em; }
+            .intro h1 { margin: 0; font-size: clamp(32px, 4.4vw, 50px); line-height: 1.05; letter-spacing: -.03em; font-weight: 600; color: var(--paper); }
+            .intro p { margin: 10px 0 0; font-size: 17px; color: #B9C2D6; max-width: 46em; }
             .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
-            .chip { padding: 5px 14px; border-radius: 999px; background: rgba(255, 255, 255, .55); border: 1px solid rgba(12, 42, 67, .12); text-decoration: none; font-size: 14px; font-weight: 600; color: #14547f; }
-            .chip:hover { background: rgba(255, 255, 255, .8); }
-            .chip[aria-current] { background: var(--ink); border-color: var(--ink); color: #fff; }
+            .chip { padding: 5px 14px; border-radius: 999px; background: rgba(238, 242, 251, .06); border: 1px solid rgba(238, 242, 251, .14); text-decoration: none; font-size: 14px; font-weight: 600; color: #DDE3F0; }
+            .chip:hover { background: rgba(238, 242, 251, .12); }
+            .chip[aria-current] { background: var(--sky); border-color: var(--sky); color: var(--navy); }
 
             .live { margin-top: 28px; display: grid; gap: 10px; }
             .live-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--card); border: 1px solid var(--sky); border-radius: 12px; padding: 12px 16px; }
@@ -55,7 +56,7 @@
             .sub { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
             .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; margin-top: 16px; }
             .card { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 14px 16px; }
-            .card.hero { background: linear-gradient(135deg, #1ea7ff, #0a6cb8); border-color: transparent; color: #fff; }
+            .card.hero { background: linear-gradient(135deg, #0D1424, #1B2540); border-color: transparent; color: #fff; }
             .card-label { font-size: 13.5px; color: var(--muted); font-weight: 600; }
             .card.hero .card-label { color: rgba(255, 255, 255, .85); }
             .card-value { margin-top: 4px; font: 700 27px/1.1 var(--sans); letter-spacing: -.02em; color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -132,8 +133,8 @@
             <div class="wrap">
                 <div class="bar-top">
                     <a class="brand" href="{{ route('welcome') }}">
-                        <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M22 16.5v-2l-8.5-5V4a1.5 1.5 0 0 0-3 0v5.5L2 14.5v2l8.5-2.6V19l-2.5 1.9V22l3.5-1 3.5 1v-1.1L12.5 19v-5.1z"/></svg></span>
-                        Oz<span>PAX</span>
+                        @include('partials.brand-mark', ['on' => 'dark'])
+                        OzPax
                     </a>
                     <nav class="links" aria-label="Site">
                         <a href="{{ route('live') }}">Live map</a>
@@ -143,7 +144,7 @@
 
                 <div class="intro">
                     <h1>G'day, {{ $user->fullName('F') ?? 'Captain' }}</h1>
-                    <p>Every flight OzPAX has tracked for CID {{ $user->id }}, and the passengers who flew with you.</p>
+                    <p>Every flight OzPax has tracked for CID {{ $user->id }}, and the passengers who flew with you.</p>
 
                     @if ($years !== [])
                         <nav class="chips" aria-label="Period">
@@ -178,7 +179,7 @@
             @if ($s['flights'] === 0)
                 <section class="empty-state">
                     <h2>No flights tracked {{ $period }} yet</h2>
-                    <p class="sub">OzPAX records a flight once it lands. To have yours counted:</p>
+                    <p class="sub">OzPax records a flight once it lands. To have yours counted:</p>
                     <ol>
                         <li>Connect to VATSIM with CID {{ $user->id }} and file a flight plan departing from or arriving at an airport in VATPAC airspace.</li>
                         <li>Sit at the departure airport before your filed departure time, so waiting passengers can board.</li>
@@ -400,7 +401,7 @@
         </main>
 
         <footer>
-            &copy; Joshua Micallef, {{ date('Y') }} &middot; OzPAX, an <a href="https://ozsystems.org">OzSystems</a> project &middot; <a href="{{ route('credits') }}">Credits</a>
+            &copy; Joshua Micallef, {{ date('Y') }} &middot; OzPax, an <a href="https://ozsystems.org">OzSystems</a> project &middot; <a href="{{ route('credits') }}">Credits</a>
         </footer>
     </body>
 </html>

@@ -4,15 +4,22 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
 
-        <title>{{ config('app.name', 'OzPAX') }} &mdash; Aircraft Types</title>
+        <title>OzPax &mdash; Aircraft Types</title>
+
+        @include('partials.brand-head')
+
+        <link rel="preconnect" href="https://fonts.bunny.net">
+
+        <link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600,700" rel="stylesheet">
+
 
         <style>
             body {
                 margin: 0;
                 padding: 2rem;
-                font-family: ui-sans-serif, system-ui, sans-serif;
-                background: #0c1420;
-                color: #e2e8f0;
+                font-family: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+                background: #060A13;
+                color: #EEF2FB;
             }
 
             h1 {
@@ -21,7 +28,7 @@
             }
 
             p.hint {
-                color: #94a3b8;
+                color: #8590A8;
                 max-width: 44rem;
             }
 
@@ -53,11 +60,11 @@
             th, td {
                 text-align: left;
                 padding: 0.5rem 1rem;
-                border-bottom: 1px solid #1e293b;
+                border-bottom: 1px solid #1B2335;
             }
 
             th {
-                color: #94a3b8;
+                color: #8590A8;
                 font-weight: 600;
                 text-transform: uppercase;
                 font-size: 0.75rem;
@@ -70,7 +77,7 @@
             }
 
             td.name {
-                color: #94a3b8;
+                color: #8590A8;
             }
 
             td.count {
@@ -88,7 +95,7 @@
             }
 
             .bar {
-                background: #38bdf8;
+                background: #FF8A5B;
                 height: 0.5rem;
                 border-radius: 0.25rem;
                 min-width: 2px;
@@ -99,8 +106,8 @@
             }
 
             button {
-                background: #38bdf8;
-                color: #0c1420;
+                background: #FF8A5B;
+                color: #060A13;
                 border: none;
                 padding: 0.6rem 1.2rem;
                 border-radius: 0.4rem;
@@ -109,13 +116,13 @@
             }
 
             button:hover {
-                background: #7dd3fc;
+                background: #FFA27D;
             }
 
             details {
                 max-width: 48rem;
                 margin-bottom: 2rem;
-                border: 1px solid #1e293b;
+                border: 1px solid #1B2335;
                 border-radius: 0.5rem;
                 padding: 0.75rem 1rem;
             }
@@ -126,7 +133,7 @@
             }
 
             summary .when {
-                color: #64748b;
+                color: #6B7489;
                 font-weight: 400;
                 font-size: 0.8rem;
                 margin-left: 0.5rem;
@@ -137,12 +144,17 @@
             }
 
             .empty {
-                color: #94a3b8;
+                color: #8590A8;
                 margin: 1rem 0 0;
             }
+
+            .brand-back { display: inline-flex; align-items: center; gap: 8px; color: #EEF2FB; text-decoration: none; font-weight: 600; font-size: 15px; margin-bottom: 18px; }
+            .brand-back:hover { color: #FF8A5B; }
+            .brand-back .brand-mark { width: 26px; height: 26px; }
         </style>
     </head>
     <body>
+        <a class="brand-back" href="{{ route('console.index') }}">@include('partials.brand-mark', ['on' => 'dark']) OzPax console</a>
         <h1>Aircraft types</h1>
         <p class="hint">
             Every aircraft type filed across {{ number_format($totalFlights) }} recorded flights,

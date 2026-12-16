@@ -214,6 +214,53 @@ class PassengerConsoleTest extends TestCase
         $page->assertSee('going to YSSY', false);
     }
 
+    public function test_developers_see_every_option_a_passenger_has(): void
+    {
+        $this->flights('YPPH', 'YBAS', 3); // flown direct, rarely
+        $this->flights('YPPH', 'YBRM', 20);
+        $this->flights('YBRM', 'YBAS', 15);
+        $this->flights('YPPH', 'YSSY', 20); // farther from YBAS than YPPH, so not a stop
+        app(TrafficGraphService::class)->refresh();
+
+        $passenger = $this->waitingPassenger('YPPH', 'YBAS');
+        $developer = User::fromAccount([
+            'cid' => 1234567, 'active' => true, 'roles' => ['Developer'], 'attributes' => [],
+            'name' => ['first' => 'Test', 'short' => 'Test M', 'full' => 'Test M 1234567'],
+        ]);
+
+        $this->actingAs($developer)->getJson("/flights/live/passengers/{$passenger->id}/options")->assertOk()
+            ->assertJsonPath('direct.flights', 3)
+            ->assertJsonPath('connections_blocked', null)
+            ->assertJsonPath('vias.0.icao', 'YBRM')
+            ->assertJsonPath('vias.0.score', 15)
+            ->assertJsonCount(1, 'vias')
+            ->assertJsonPath('ruled_out.farther', 1);
+
+        $this->actingAs($developer)->getJson('/flights/live/airports/YPPH/random-passenger?destination=YBAS')
+            ->assertOk()->assertJsonPath('id', $passenger->id);
+        $this->actingAs($developer)->getJson("/flights/live/passengers/{$passenger->id}")
+            ->assertJsonPath('options_url', route('live.passengers.options', $passenger));
+
+        // Not for anyone else
+        $this->actingAs($this->user(['view passenger console']))->getJson("/flights/live/passengers/{$passenger->id}/options")->assertForbidden();
+        $this->actingAs($this->user([]))->getJson('/flights/live/airports/YPPH/random-passenger')->assertForbidden();
+        $this->actingAs($this->user([]))->getJson("/flights/live/passengers/{$passenger->id}")->assertJsonPath('options_url', null);
+    }
+
+    public function test_a_passenger_holding_out_for_a_direct_flight_has_no_connections(): void
+    {
+        $this->flights('YPPH', 'YBAS', 45);
+        $this->flights('YPPH', 'YBRM', 20);
+        $this->flights('YBRM', 'YBAS', 15);
+        app(TrafficGraphService::class)->refresh();
+
+        $passenger = $this->waitingPassenger('YPPH', 'YBAS');
+        $options = app(\App\Services\PassengerOptions::class)->for($passenger);
+
+        $this->assertStringContainsString('waits for a direct flight', $options['connections_blocked']);
+        $this->assertSame([], $options['vias']);
+    }
+
     public function test_the_live_map_offers_the_console_only_to_those_who_can_open_it(): void
     {
         $passenger = $this->waitingPassenger('YPPH', 'YBAS');

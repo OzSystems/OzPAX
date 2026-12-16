@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\CountPageVisit;
 use App\Models\Airport;
 use App\Models\BoardingDecision;
 use App\Models\Passenger;
@@ -10,6 +11,7 @@ use App\Models\PassengerFlightHistory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 /**
@@ -51,6 +53,45 @@ class ConsoleController extends Controller
             ->get(['id', 'callsign', 'cid', 'dep', 'arr', 'aircraft_icao', 'seats', 'waiting', 'wanted_terminus', 'wanted_connection', 'boarded', 'decided_at']);
 
         return view('console.index', compact('search', 'airport', 'callsign', 'passengers', 'decisions'));
+    }
+
+    /**
+     * How often the public pages are opened (page_visits, see CountPageVisit): each browser counted at most once
+     * per page per hour.
+     */
+    public function visits(): View
+    {
+        $now = now();
+        $windows = [
+            'hour' => $now->copy()->startOfHour(),
+            'day' => $now->copy()->subDay(),
+            'week' => $now->copy()->subWeek(),
+            'month' => $now->copy()->subDays(30),
+        ];
+
+        $totals = [];
+
+        foreach (CountPageVisit::PAGES as $page => $label) {
+            $row = ['label' => $label];
+
+            foreach ($windows as $key => $since) {
+                $row[$key] = (int) DB::table('page_visits')->where('page', $page)->where('hour', '>=', $since)->sum('visits');
+            }
+
+            $row['all'] = (int) DB::table('page_visits')->where('page', $page)->sum('visits');
+            $totals[$page] = $row;
+        }
+
+        // The last 48 hours, hour by hour, oldest first
+        $since = $now->copy()->startOfHour()->subHours(47);
+        $byHour = DB::table('page_visits')->where('hour', '>=', $since)->get(['page', 'hour', 'visits'])
+            ->groupBy('page')
+            ->map(fn (Collection $rows) => $rows->mapWithKeys(fn ($r) => [Carbon::parse($r->hour)->format('Y-m-d H') => (int) $r->visits]));
+
+        $hours = collect(range(0, 47))->map(fn (int $i) => $since->copy()->addHours($i));
+        $peak = max(1, (int) $byHour->flatten()->max());
+
+        return view('console.visits', compact('totals', 'byHour', 'hours', 'peak'));
     }
 
     public function decision(Request $request, BoardingDecision $decision): View

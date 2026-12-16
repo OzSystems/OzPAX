@@ -5,6 +5,11 @@
 @section('lede', 'Why each passenger did or didn’t board each flight. Every boarding lock is recorded for '.config('passengers.decision_log_days').' days.')
 
 @section('content')
+    <nav class="dev" aria-label="Console pages">
+        <span class="dev-label">Console</span>
+        <a class="btn" href="{{ route('console.visits') }}">Page visits</a>
+    </nav>
+
     @can('developer')
         <nav class="dev" aria-label="Developer tools">
             <span class="dev-label">Developer</span>

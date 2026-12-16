@@ -11,8 +11,10 @@ use App\Models\FlightSession;
 use App\Models\Passenger;
 use App\Providers\AppServiceProvider;
 use App\Services\FirBoundaries;
+use App\Services\PassengerOptions;
 use App\Services\VatSysPerformanceDataset;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -196,6 +198,36 @@ class MapController extends Controller
      * Passenger::$origin_icao, which rolls forward to the current leg's
      * base at every interim stop - see PassengerBoardingEngine::handleLegCompleted.
      */
+    /**
+     * A passenger waiting at this airport picked at random, optionally only those bound for ?destination - so a
+     * developer can open one from an airport's popup. Developers only (see routes/web.php).
+     */
+    public function randomPassenger(Request $request, string $icao): JsonResponse
+    {
+        $destination = strtoupper((string) $request->query('destination', ''));
+
+        $id = Passenger::where('status', 'waiting')
+            ->where('current_icao', strtoupper($icao))
+            ->when($destination !== '', fn ($q) => $q->where('destination_icao', $destination))
+            ->inRandomOrder()
+            ->value('id');
+
+        abort_if($id === null, 404, 'Nobody is waiting there.');
+
+        return response()->json(['id' => $id]);
+    }
+
+    /**
+     * Every direct and connecting option a waiting passenger has from where they are - see PassengerOptions.
+     * Developers only (see routes/web.php).
+     */
+    public function passengerOptions(Passenger $passenger, PassengerOptions $options): JsonResponse
+    {
+        abort_unless($passenger->status === 'waiting', 422, 'Only a waiting passenger has options to weigh.');
+
+        return response()->json($options->for($passenger));
+    }
+
     public function passengerDetail(Passenger $passenger): JsonResponse
     {
         $passenger->load(['name', 'history' => fn ($q) => $q->orderBy('landed_at'), 'boardedSession']);
@@ -220,6 +252,7 @@ class MapController extends Controller
             'id' => $passenger->id,
             'name' => $passenger->name?->full_name ?? "Passenger #{$passenger->id}",
             'console_url' => $user?->can(AppServiceProvider::CONSOLE_ATTRIBUTE) ? route('console.passenger', $passenger) : null,
+            'options_url' => $user?->can('developer') && $passenger->status === 'waiting' ? route('live.passengers.options', $passenger) : null,
             'coords' => $coords,
             'flight' => $session === null ? null : [
                 'callsign' => $session->callsign,
