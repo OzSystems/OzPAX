@@ -3,18 +3,18 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\GeneratePassengerItineraries;
+use App\Jobs\PurgeUnflownPassengers;
 use App\Jobs\ReclassifyVatpacAirports;
 use App\Models\Airport;
 use App\Models\Passenger;
 use App\Models\PassengerEvent;
 use App\Models\PassengerFlightHistory;
-use App\Models\PassengerName;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Passenger and airport upkeep run by hand from the My Stats page: Lead Developers only (see AppServiceProvider).
+ * Passenger and airport upkeep run by hand from the console: Lead Developers only (see AppServiceProvider).
  * Each runs straight away and reports back on the page.
  */
 class AdminController extends Controller
@@ -22,7 +22,7 @@ class AdminController extends Controller
     /**
      * Ends every itinerary still under way (waiting or boarded). A passenger who hasn't flown yet is deleted. One who
      * has is kept as 'cancelled', because pilots' stats count the legs they flew - and not as 'stranded', which would
-     * hold back new passengers at their airport (see GeneratePassengerItineraries). Names go back in the pool.
+     * hold back new passengers at their airport (see GeneratePassengerItineraries).
      */
     public function clearItineraries(): RedirectResponse
     {
@@ -40,9 +40,6 @@ class AdminController extends Controller
                 Passenger::whereIn('id', $ids)->update(['status' => 'cancelled', 'boarded_flight_session_id' => null]);
             }
 
-            foreach ($active->pluck('name_id')->filter()->chunk(1000) as $ids) {
-                PassengerName::whereIn('id', $ids)->update(['in_use' => false]);
-            }
 
             return [$delete->count(), $keep->count()];
         });
@@ -52,6 +49,21 @@ class AdminController extends Controller
         return $this->done($deleted + $cancelled === 0
             ? 'There were no itineraries under way.'
             : 'Cleared '.number_format($deleted + $cancelled).' itineraries'.($cancelled > 0 ? ' ('.number_format($cancelled).' had already flown, so they are kept as cancelled for the stats).' : '.'));
+    }
+
+    /** Runs PurgeUnflownPassengers now rather than waiting for its nightly run. */
+    public function purgePassengers(): RedirectResponse
+    {
+        set_time_limit(300);
+
+        $job = new PurgeUnflownPassengers;
+        app()->call([$job, 'handle']);
+
+        Log::info("Admin: unflown passengers purged by {$this->cid()} - {$job->purged} deleted.");
+
+        return $this->done($job->purged === 0
+            ? 'No old stranded passengers to purge.'
+            : 'Deleted '.number_format($job->purged).' passengers stranded over '.config('passengers.purge_unflown_after_weeks').' weeks ago who never flew.');
     }
 
     public function reclassifyAirports(): RedirectResponse
@@ -85,7 +97,7 @@ class AdminController extends Controller
 
     private function done(string $message): RedirectResponse
     {
-        return redirect()->route('my-stats')->with('success', $message);
+        return redirect()->route('console.index')->with('success', $message);
     }
 
     private function cid(): string

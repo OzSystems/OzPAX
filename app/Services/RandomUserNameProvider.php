@@ -23,7 +23,8 @@ class RandomUserNameProvider
     {
         $this->client = new Client([
             'base_uri' => 'https://randomuser.me/api/',
-            'timeout' => 15,
+            // 5000 names is a few MB - 15s could cut a large batch off
+            'timeout' => 60,
         ]);
     }
 

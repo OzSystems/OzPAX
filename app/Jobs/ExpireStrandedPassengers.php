@@ -5,7 +5,6 @@ namespace App\Jobs;
 use App\Models\Passenger;
 use App\Models\PassengerEvent;
 use App\Services\PassengerBoardingEngine;
-use App\Services\PassengerNamePool;
 use App\Services\TrafficGraphService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -49,7 +48,7 @@ class ExpireStrandedPassengers implements ShouldQueue
         return [(new WithoutOverlapping('expire-stranded-passengers'))->dontRelease()->expireAfter(60)];
     }
 
-    public function handle(PassengerNamePool $namePool, TrafficGraphService $graph, PassengerBoardingEngine $boardingEngine): void
+    public function handle(TrafficGraphService $graph, PassengerBoardingEngine $boardingEngine): void
     {
         $graph->refresh();
 
@@ -73,7 +72,6 @@ class ExpireStrandedPassengers implements ShouldQueue
             }
 
             $passenger->update(['status' => 'stranded']);
-            $namePool->release($passenger);
 
             PassengerEvent::record([$passenger->id], PassengerEvent::STRANDED, $passenger->current_icao, $isTimedOut
                 ? "No flight in ".config('passengers.expiry_days')." days at {$passenger->current_icao}, so stranded."

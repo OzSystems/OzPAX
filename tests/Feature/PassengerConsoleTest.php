@@ -99,6 +99,26 @@ class PassengerConsoleTest extends TestCase
         $this->assertSame('out_of_flights', BoardingDecision::latest('id')->first()->groupFor('YBAS', 1)['reason']);
     }
 
+    public function test_a_passenger_never_flies_back_to_where_they_connected_from(): void
+    {
+        // YSSY -> YMML -> YBRM is a real route, and YMML -> YSSY is busy
+        $this->flights('YSSY', 'YMML', 50);
+        $this->flights('YMML', 'YBRM', 20);
+        $this->flights('YSSY', 'YBRM', 20);
+
+        // Out of flights at max_hops 2: only YBRM itself will do
+        $atMelbourne = $this->waitingPassenger('YMML', 'YBRM', legsTaken: 1);
+        $this->lockBoarding('YMML', 'YSSY');
+        $this->assertSame('waiting', $atMelbourne->fresh()->status);
+        $this->assertSame('out_of_flights', BoardingDecision::latest('id')->first()->groupFor('YBRM', 1)['reason']);
+
+        // Even with flights to spare, YSSY is farther from YBRM than YMML, so never a connection
+        config(['passengers.max_hops' => 3]);
+        $this->lockBoarding('YMML', 'YSSY');
+        $this->assertSame('waiting', $atMelbourne->fresh()->status);
+        $this->assertSame('all_farther', BoardingDecision::latest('id')->first()->groupFor('YBRM', 1)['reason']);
+    }
+
     public function test_each_lock_is_recorded_with_its_groups_and_who_boarded(): void
     {
         $this->flights('YPPH', 'YBRM', 20);
@@ -169,6 +189,31 @@ class PassengerConsoleTest extends TestCase
             ->assertSee($session->callsign);
     }
 
+    public function test_a_flights_page_lists_only_the_passengers_it_mattered_to(): void
+    {
+        $this->flights('YPPH', 'YBRM', 20);
+        $this->flights('YBRM', 'YBAS', 20);
+
+        $this->waitingPassenger('YPPH', 'YBRM');
+        $this->waitingPassenger('YPPH', 'YBAS');
+        $elsewhere = $this->waitingPassenger('YPPH', 'YSSY');
+        $session = $this->lockBoarding('YPPH', 'YBRM');
+        $decision = BoardingDecision::sole();
+
+        $page = $this->actingAs($this->user(['view passenger console']))
+            ->get("/console/decisions/{$decision->id}?passenger={$elsewhere->id}")
+            ->assertOk()
+            ->assertSee("Who weighed {$session->callsign}");
+
+        $content = $page->getContent();
+        $weighed = substr($content, strpos($content, 'Who weighed'), strpos($content, 'Everyone else') - strpos($content, 'Who weighed'));
+
+        $this->assertStringContainsString('YBAS', $weighed);
+        $this->assertStringNotContainsString('YSSY and YPPH are both Tier 1', $weighed, 'a passenger this flight never mattered to');
+        $page->assertSee('1 more passengers')->assertSee('Holding out for a direct flight');
+        $page->assertSee('going to YSSY', false);
+    }
+
     public function test_the_live_map_offers_the_console_only_to_those_who_can_open_it(): void
     {
         $passenger = $this->waitingPassenger('YPPH', 'YBAS');
@@ -193,7 +238,6 @@ class PassengerConsoleTest extends TestCase
         config([
             'passengers.tier_caps' => [1 => 0, 2 => 1000, 3 => 500, 4 => 100, 5 => 50],
             'passengers.daily_generation_target' => 200,
-            'passengers.name_pool.low_water_mark' => 0,
         ]);
 
         app(GeneratePassengerItineraries::class)->handle(app(TrafficGraphService::class), app(\App\Services\PassengerNamePool::class));

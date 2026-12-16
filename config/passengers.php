@@ -62,7 +62,7 @@ return [
 
     // Per-aerodrome ceiling on how many passengers may be simultaneously waiting at any ONE airport of a given tier at once
     'tier_caps' => [
-        1 => 12000,
+        1 => 8000,
         2 => 1000,
         3 => 500,
         4 => 100,
@@ -141,7 +141,7 @@ return [
     // origin by weight; a draw that lands on an airport already at its
     // tier cap is simply used up, not redrawn elsewhere, so a full hub
     // never pushes its share of demand onto quiet airports.
-    'daily_generation_target' => 4000,
+    'daily_generation_target' => 1000,
 
     // An itinerary's destination must be at least this far (nm, great-
     // circle) from its origin - a few nautical miles isn't a realistic air-
@@ -172,6 +172,11 @@ return [
     // Days of no movement (boarding or landing) before a waiting passenger's
     // itinerary is marked stranded - see ExpireStrandedPassengers.
     'expiry_days' => 7,
+
+    // Passengers stranded (or cleared) this many weeks ago who never took a single flight are deleted - see
+    // PurgeUnflownPassengers. Nothing reads them after the stranding window above; anyone who flew is kept for
+    // pilots' stats.
+    'purge_unflown_after_weeks' => 8,
 
     // How far back to look when holding back an airport that keeps failing to
     // move its passengers on. An airport's share of new passengers is cut by
@@ -205,13 +210,9 @@ return [
     'decision_log_days' => 30,
 
     'name_pool' => [
-        // Target total pool size (in_use + available combined). Kept above
-        // global_cap: every active passenger holds a name, so a smaller pool
-        // leaves the rest showing as "Passenger #id".
-        'target' => 65000,
-        // Trigger a top-up once available (in_use = false) names drop
-        // below this count.
-        'low_water_mark' => 500,
+        // Names in the shared pool every passenger draws from at random - reused freely, so this only needs to
+        // be big enough that two travellers rarely share a name (see PassengerNamePool).
+        'target' => 100000,
         // randomuser.me's documented max results per request.
         'batch_size' => 5000,
     ],

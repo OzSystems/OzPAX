@@ -248,14 +248,16 @@
             .status-pill.boarded { background: rgba(251, 191, 36, 0.15); color: var(--amber); }
             .status-pill.completed { background: rgba(74, 222, 128, 0.15); color: #4ade80; }
 
-            a.manifest-link {
+            a.manifest-link,
+            a.console-link {
                 color: var(--sky);
                 text-decoration: none;
                 font-size: 12px;
                 font-weight: 600;
             }
 
-            a.manifest-link:hover {
+            a.manifest-link:hover,
+            a.console-link:hover {
                 color: var(--ink);
             }
 

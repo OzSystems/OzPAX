@@ -5,6 +5,46 @@
 @section('lede', 'Why each passenger did or didn’t board each flight. Every boarding lock is recorded for '.config('passengers.decision_log_days').' days.')
 
 @section('content')
+    @can('developer')
+        <nav class="dev" aria-label="Developer tools">
+            <span class="dev-label">Developer</span>
+            <a class="btn" href="{{ route('past-flights.changes') }}">Reroute changes</a>
+            <a class="btn" href="{{ route('aircraft-types') }}">Aircraft types</a>
+        </nav>
+    @endcan
+
+    @can('lead-developer')
+        <nav class="dev admin" aria-label="Admin tools">
+            <span class="dev-label">Admin</span>
+            <form method="POST" action="{{ route('admin.itineraries.generate') }}" data-confirm="Generate a new batch of passenger itineraries now?">
+                @csrf
+                <button class="btn" type="submit">Generate itineraries</button>
+            </form>
+            <form method="POST" action="{{ route('admin.airports.reclassify') }}" data-confirm="Re-check which airports are in VATPAC airspace?">
+                @csrf
+                <button class="btn" type="submit">Reclassify VATPAC airports</button>
+            </form>
+            <form method="POST" action="{{ route('admin.passengers.purge') }}" data-confirm="Delete passengers stranded or cancelled over {{ config('passengers.purge_unflown_after_weeks') }} weeks ago who never took a flight?">
+                @csrf
+                <button class="btn" type="submit">Purge old stranded passengers</button>
+            </form>
+            <form method="POST" action="{{ route('admin.itineraries.clear') }}" data-confirm="Clear every itinerary under way? All waiting and boarded passengers will be removed. This cannot be undone.">
+                @csrf
+                <button class="btn danger" type="submit">Clear all itineraries</button>
+            </form>
+        </nav>
+        <script>
+            document.querySelectorAll('.admin form').forEach(form => form.addEventListener('submit', event => {
+                if (! confirm(form.dataset.confirm)) {
+                    event.preventDefault();
+                    return;
+                }
+                form.closest('.admin').querySelectorAll('button').forEach(button => button.disabled = true);
+                form.querySelector('button').textContent = 'Working…';
+            }));
+        </script>
+    @endcan
+
     <div class="card">
         <form class="search" method="GET" action="{{ route('console.index') }}">
             <label>Passenger ID or name

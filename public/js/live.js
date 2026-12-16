@@ -588,7 +588,7 @@ function passengerDetailHtml(d) {
         : d.status === 'boarded' ? (d.flight?.airborne ? 'In the air' : `Boarded at ${esc(d.current_icao)}`) : esc(d.status);
     const flown = d.history.length;
     const consoleSection = d.console_url
-        ? panelSection('Console', `<a class="manifest-link" href="${esc(d.console_url)}">Why they boarded what they did &#9656;</a>`)
+        ? panelSection('Console', `<a class="console-link" href="${esc(d.console_url)}">Why they boarded what they did &#9656;</a>`)
         : '';
 
     return closeButtonHtml()

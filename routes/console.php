@@ -3,6 +3,7 @@
 use App\Jobs\CalculateAirportTiers;
 use App\Jobs\ExpireStrandedPassengers;
 use App\Jobs\GeneratePassengerItineraries;
+use App\Jobs\PurgeUnflownPassengers;
 use App\Jobs\RecordVatsimFlights;
 use App\Jobs\SyncAirports;
 use App\Jobs\TopUpPassengerNamePool;
@@ -26,6 +27,9 @@ Schedule::job(new TopUpPassengerNamePool)->hourlyAt('18');
 Schedule::job(new CalculateAirportTiers)->hourlyAt('19');
 Schedule::job(new ExpireStrandedPassengers)->hourlyAt('20');
 Schedule::job(new GeneratePassengerItineraries)->hourlyAt('21');
+
+// Passengers who never flew, weeks after they were stranded
+Schedule::job(new PurgeUnflownPassengers)->dailyAt('03:20');
 
 // The passenger decision console's records, kept config('passengers.decision_log_days') days
 Schedule::command('model:prune', ['--model' => [BoardingDecision::class, PassengerEvent::class]])->dailyAt('03:30');

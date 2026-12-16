@@ -47,7 +47,7 @@
                                 {{ $row['text'] }}
                             @endif
                             @if (! empty($row['decision_id']))
-                                <a href="{{ route('console.decision', $row['decision_id']) }}">details</a>
+                                <a href="{{ route('console.decision', [$row['decision_id'], 'passenger' => $passenger->id]) }}">details</a>
                             @endif
                         </div>
                         @if ($row['repeats'] !== [])
@@ -55,7 +55,7 @@
                                 <summary>Show the flights</summary>
                                 <div class="mono">
                                     @foreach ([$row, ...$row['repeats']] as $r)
-                                        <div>{{ $r['at']?->format('j M H:i') }} · <a href="{{ route('console.decision', $r['decision_id']) }}">{{ $r['callsign'] }}</a></div>
+                                        <div>{{ $r['at']?->format('j M H:i') }} · <a href="{{ route('console.decision', [$r['decision_id'], 'passenger' => $passenger->id]) }}">{{ $r['callsign'] }}</a></div>
                                     @endforeach
                                 </div>
                             </details>

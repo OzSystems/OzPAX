@@ -21,7 +21,7 @@ class AdminToolsTest extends TestCase
     private function user(array $roles): User
     {
         return User::fromAccount([
-            'cid' => 1234567, 'active' => true, 'roles' => $roles, 'attributes' => [],
+            'cid' => 1234567, 'active' => true, 'roles' => $roles, 'attributes' => array_values(array_intersect($roles, ['Developer', 'Lead Developer'])) ? ['view passenger console'] : [],
             'name' => ['first' => 'Test', 'short' => 'Test M', 'full' => 'Test M 1234567'],
         ]);
     }
@@ -43,19 +43,22 @@ class AdminToolsTest extends TestCase
         }
         Bus::assertNothingDispatched();
 
-        $this->actingAs($developer)->get('/my-stats')->assertOk()
+        $this->actingAs($developer)->get('/console')->assertOk()
             ->assertSee('Developer tools')
             ->assertDontSee('Admin tools');
     }
 
-    public function test_lead_developers_see_the_admin_and_developer_buttons(): void
+    public function test_lead_developers_see_the_admin_and_developer_buttons_in_the_console(): void
     {
-        $this->actingAs($this->user(['Lead Developer']))->get('/my-stats')->assertOk()
+        $this->actingAs($this->user(['Lead Developer']))->get('/console')->assertOk()
             ->assertSee('Developer tools')
             ->assertSee('Admin tools')
             ->assertSee(route('admin.itineraries.clear'))
             ->assertSee(route('admin.itineraries.generate'))
-            ->assertSee(route('admin.airports.reclassify'));
+            ->assertSee(route('admin.airports.reclassify'))
+            ->assertSee(route('admin.passengers.purge'));
+
+        $this->actingAs($this->user(['Lead Developer']))->get('/my-stats')->assertOk()->assertDontSee('Admin tools');
     }
 
     public function test_a_suspended_lead_developer_is_refused(): void
@@ -71,10 +74,10 @@ class AdminToolsTest extends TestCase
         Bus::fake();
         $lead = $this->user(['Lead Developer']);
 
-        $this->actingAs($lead)->post('/admin/itineraries/generate')->assertRedirect('/my-stats');
+        $this->actingAs($lead)->post('/admin/itineraries/generate')->assertRedirect('/console');
         Bus::assertDispatchedSync(GeneratePassengerItineraries::class);
 
-        $this->actingAs($lead)->post('/admin/airports/reclassify')->assertRedirect('/my-stats');
+        $this->actingAs($lead)->post('/admin/airports/reclassify')->assertRedirect('/console');
         Bus::assertDispatchedSync(ReclassifyVatpacAirports::class);
     }
 
@@ -87,7 +90,7 @@ class AdminToolsTest extends TestCase
         $completed = $this->passenger('completed', inUse: false);
 
         $this->actingAs($this->user(['Lead Developer']))->post('/admin/itineraries/clear')
-            ->assertRedirect('/my-stats')
+            ->assertRedirect('/console')
             ->assertSessionHas('success', 'Cleared 3 itineraries (1 had already flown, so they are kept as cancelled for the stats).');
 
         $this->assertNull($waiting->fresh());
@@ -95,7 +98,6 @@ class AdminToolsTest extends TestCase
         $this->assertSame('cancelled', $flown->fresh()->status);
         $this->assertSame('completed', $completed->fresh()->status);
         $this->assertSame(1, PassengerFlightHistory::count());
-        $this->assertSame(0, PassengerName::where('in_use', true)->count());
         $this->assertSame(0, Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)->count());
     }
 

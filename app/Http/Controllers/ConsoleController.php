@@ -53,16 +53,42 @@ class ConsoleController extends Controller
         return view('console.index', compact('search', 'airport', 'callsign', 'passengers', 'decisions'));
     }
 
-    public function decision(BoardingDecision $decision): View
+    public function decision(Request $request, BoardingDecision $decision): View
     {
-        $groups = collect($decision->groups)->sortByDesc('count')->values();
+        $thisFlight = $decision->flight_session_id;
+
+        // Shown in full: only passengers this flight mattered to - they wanted it, or weighed it as a connection
+        // and turned it down. Everyone else (waiting for something else entirely, or who chose another flight on
+        // the ground) is only summarised.
+        [$groups, $unaffected] = collect($decision->groups)
+            ->sortByDesc('count')
+            ->values()
+            ->partition(fn (array $group) => $group['outcome'] === 'this'
+                || collect($group['scores'] ?? [])->contains('session_id', $thisFlight));
         $callsigns = collect($decision->candidates)->pluck('callsign', 'session_id');
 
         $boarded = Passenger::with('name')
             ->whereIn('id', PassengerEvent::where('boarding_decision_id', $decision->id)->where('type', PassengerEvent::BOARDED)->limit(1000)->pluck('passenger_id'))
             ->get(['id', 'name_id', 'destination_icao', 'status']);
 
-        return view('console.decision', compact('decision', 'groups', 'callsigns', 'boarded'));
+        $unaffectedByReason = $unaffected->groupBy(fn (array $group) => $group['outcome'] === 'other' ? 'chose_other' : $group['reason'])
+            ->map(fn (Collection $groups) => ['passengers' => $groups->sum('count'), 'groups' => $groups->values()])
+            ->sortByDesc('passengers');
+
+        // Opened from a passenger's timeline: their own decision at this lock, at the top
+        $passenger = null;
+        $passengerGroup = null;
+
+        if (ctype_digit((string) $request->query('passenger'))) {
+            $passenger = Passenger::with('name')->find((int) $request->query('passenger'));
+
+            if ($passenger !== null) {
+                $legs = PassengerFlightHistory::where('passenger_id', $passenger->id)->where('landed_at', '<=', $decision->decided_at)->count();
+                $passengerGroup = $decision->groupFor($passenger->destination_icao, $legs);
+            }
+        }
+
+        return view('console.decision', compact('decision', 'groups', 'unaffected', 'unaffectedByReason', 'callsigns', 'boarded', 'passenger', 'passengerGroup'));
     }
 
     public function passenger(Passenger $passenger): View

@@ -15,7 +15,7 @@ class DeveloperToolsTest extends TestCase
     private function user(array $roles): User
     {
         return User::fromAccount([
-            'cid' => 1234567, 'active' => true, 'roles' => $roles, 'attributes' => [],
+            'cid' => 1234567, 'active' => true, 'roles' => $roles, 'attributes' => array_values(array_intersect($roles, ['Developer', 'Lead Developer'])) ? ['view passenger console'] : [],
             'name' => ['first' => 'Test', 'short' => 'Test M', 'full' => 'Test M 1234567'],
         ]);
     }
@@ -42,12 +42,12 @@ class DeveloperToolsTest extends TestCase
         $this->actingAs($pilot)->get('/my-stats')->assertOk()->assertDontSee('Developer tools');
     }
 
-    public function test_developers_reach_the_tools_from_their_stats_page(): void
+    public function test_developers_reach_the_tools_from_the_console(): void
     {
         Bus::fake();
         $developer = $this->user(['Developer']);
 
-        $this->actingAs($developer)->get('/my-stats')->assertOk()
+        $this->actingAs($developer)->get('/console')->assertOk()
             ->assertSee('Developer tools')
             ->assertSee(route('past-flights.changes'))
             ->assertSee(route('aircraft-types'));

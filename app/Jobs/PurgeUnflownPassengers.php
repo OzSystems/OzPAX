@@ -1,0 +1,56 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Models\Passenger;
+use App\Models\PassengerEvent;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Deletes passengers whose itinerary ended (stranded, or cleared by a Lead Developer) more than
+ * config('passengers.purge_unflown_after_weeks') ago without them ever taking a flight. Nothing reads them after
+ * that: holding back an airport for stranding only looks back config('passengers.stranding_dampening_window_days'),
+ * and pilots' stats and the roundup only count passengers through the flights they flew
+ * (passenger_flight_history). Anyone who flew even one leg is kept, for those stats. Their names were already
+ * released when they were stranded.
+ *
+ * Rows are chosen by status, age and having no flights - never by id range - and deleted by exact id.
+ */
+class PurgeUnflownPassengers implements ShouldQueue
+{
+    use Queueable;
+
+    public $timeout = 300;
+
+    public $tries = 1;
+
+    /** How many were deleted - read by AdminController after running it by hand. */
+    public int $purged = 0;
+
+    public function middleware(): array
+    {
+        return [(new WithoutOverlapping('purge-unflown-passengers'))->dontRelease()->expireAfter(300)];
+    }
+
+    public function handle(): void
+    {
+        $cutoff = now()->subWeeks(config('passengers.purge_unflown_after_weeks'));
+
+        Passenger::query()
+            ->whereIn('status', ['stranded', 'cancelled'])
+            ->where('updated_at', '<', $cutoff)
+            ->whereDoesntHave('history')
+            ->select('id')
+            ->chunkById(1000, function ($passengers) {
+                $ids = $passengers->pluck('id')->all();
+
+                PassengerEvent::whereIn('passenger_id', $ids)->delete();
+                $this->purged += Passenger::whereIn('id', $ids)->delete();
+            });
+
+        Log::info("PurgeUnflownPassengers: deleted {$this->purged} passengers who ended over ".config('passengers.purge_unflown_after_weeks').' weeks ago without flying.');
+    }
+}

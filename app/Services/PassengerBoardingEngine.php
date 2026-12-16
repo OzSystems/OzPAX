@@ -47,7 +47,6 @@ class PassengerBoardingEngine
 
     public function __construct(
         private readonly TrafficGraphService $trafficGraph,
-        private readonly PassengerNamePool $namePool,
     ) {}
 
     /**
@@ -571,9 +570,6 @@ class PassengerBoardingEngine
                 'expires_at' => $expiresAt,
             ]);
 
-            if ($reachedDestination) {
-                $this->namePool->release($passenger);
-            }
         }
     }
 

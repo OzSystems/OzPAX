@@ -106,17 +106,6 @@
             .empty-state ol { margin: 12px 0 0; padding-left: 20px; }
             .empty-state li { margin-top: 6px; }
 
-            .dev { margin-top: 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; background: var(--card); border: 1px dashed var(--rule); border-radius: 12px; padding: 12px 16px; }
-            .dev-label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; color: var(--muted); margin-right: 4px; }
-            .btn { display: inline-flex; align-items: center; padding: 7px 14px; border-radius: 999px; background: var(--accent); color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; }
-            .btn:hover { background: var(--ink); }
-            button.btn { border: 0; font-family: inherit; cursor: pointer; }
-            button.btn:disabled { opacity: .6; cursor: progress; }
-            .btn.danger { background: #B3261E; }
-            .btn.danger:hover { background: #7f1b15; }
-            .admin form { margin: 0; }
-            .dev + .dev { margin-top: 12px; }
-
             footer { margin-top: 56px; border-top: 1px solid var(--rule); padding: 28px 0 34px; font-size: 13.5px; color: var(--muted); text-align: center; }
             footer a { color: var(--accent); text-decoration: none; }
             footer a:hover { text-decoration: underline; }
@@ -169,42 +158,6 @@
         </header>
 
         <main class="wrap">
-            @can('developer')
-                <nav class="dev" aria-label="Developer tools">
-                    <span class="dev-label">Developer</span>
-                    <a class="btn" href="{{ route('past-flights.changes') }}">Reroute changes</a>
-                    <a class="btn" href="{{ route('aircraft-types') }}">Aircraft types</a>
-                </nav>
-            @endcan
-
-            @can('lead-developer')
-                <nav class="dev admin" aria-label="Admin tools">
-                    <span class="dev-label">Admin</span>
-                    <form method="POST" action="{{ route('admin.itineraries.generate') }}" data-confirm="Generate a new batch of passenger itineraries now?">
-                        @csrf
-                        <button class="btn" type="submit">Generate itineraries</button>
-                    </form>
-                    <form method="POST" action="{{ route('admin.airports.reclassify') }}" data-confirm="Re-check which airports are in VATPAC airspace?">
-                        @csrf
-                        <button class="btn" type="submit">Reclassify VATPAC airports</button>
-                    </form>
-                    <form method="POST" action="{{ route('admin.itineraries.clear') }}" data-confirm="Clear every itinerary under way? All waiting and boarded passengers will be removed. This cannot be undone.">
-                        @csrf
-                        <button class="btn danger" type="submit">Clear all itineraries</button>
-                    </form>
-                </nav>
-                <script>
-                    document.querySelectorAll('.admin form').forEach(form => form.addEventListener('submit', event => {
-                        if (! confirm(form.dataset.confirm)) {
-                            event.preventDefault();
-                            return;
-                        }
-                        form.closest('.admin').querySelectorAll('button').forEach(button => button.disabled = true);
-                        form.querySelector('button').textContent = 'Working…';
-                    }));
-                </script>
-            @endcan
-
             @if ($live->isNotEmpty())
                 <section class="live" aria-label="Flying now">
                     @foreach ($live as $session)

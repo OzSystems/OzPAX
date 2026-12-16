@@ -212,7 +212,7 @@ class GeneratePassengerItineraries implements ShouldQueue
                 continue;
             }
 
-            $name = $namePool->claimBatch(1)->first();
+            $name = $namePool->pick(1)->first();
 
             Passenger::create([
                 'name_id' => $name?->id,
@@ -231,9 +231,6 @@ class GeneratePassengerItineraries implements ShouldQueue
             $totalGenerated++;
         }
 
-        if ($namePool->availableCount() < config('passengers.name_pool.low_water_mark')) {
-            TopUpPassengerNamePool::dispatch();
-        }
 
         Log::info(sprintf(
             'GeneratePassengerItineraries: generated %d passengers (tier breakdown %s, draws on full airports %s), %d origins had no usable destination, global active now %d.',

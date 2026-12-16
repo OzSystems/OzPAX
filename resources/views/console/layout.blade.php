@@ -81,6 +81,16 @@
             ol.timeline li.decision-none .what, ol.timeline li.decision-other .what { color: var(--text); }
             details summary { cursor: pointer; color: var(--accent); font-size: 13px; }
             .empty { padding: 18px; text-align: center; color: var(--muted); }
+
+            .dev { margin-bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; background: var(--card); border: 1px dashed var(--rule); border-radius: 12px; padding: 12px 16px; }
+            .dev-label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; color: var(--muted); margin-right: 4px; }
+            .dev form { margin: 0; }
+            .btn { display: inline-flex; align-items: center; padding: 7px 14px; border-radius: 999px; background: var(--accent); color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; }
+            .btn:hover { background: var(--ink); }
+            button.btn { border: 0; font-family: inherit; cursor: pointer; }
+            button.btn:disabled { opacity: .6; cursor: progress; }
+            .btn.danger { background: #B3261E; }
+            .btn.danger:hover { background: #7f1b15; }
         </style>
     </head>
     <body>

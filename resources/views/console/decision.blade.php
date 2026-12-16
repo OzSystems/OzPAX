@@ -15,6 +15,18 @@
 @section('lede', 'Boarding locked '.$decision->decided_at?->format('j M Y H:i:s').' UTC'.($decision->aircraft_icao ? ' · '.$decision->aircraft_icao : '').($decision->cid ? ' · CID '.$decision->cid : ''))
 
 @section('content')
+    @if ($passenger !== null)
+        <div class="card" style="margin-bottom:16px;border-color:var(--sky)">
+            <div class="stat"><div class="label"><a href="{{ route('console.passenger', $passenger) }}">{{ $passenger->name?->full_name ?? 'Passenger #'.$passenger->id }}</a>, going to {{ $passenger->destination_icao }}</div></div>
+            @if ($passengerGroup === null)
+                <p class="muted" style="margin:4px 0 0">Not in this lock's record of who was waiting here.</p>
+            @else
+                @php [$tone, $label] = $outcomePill[$passengerGroup['outcome']] ?? ['quiet', $passengerGroup['outcome']]; @endphp
+                <p style="margin:4px 0 0"><span class="pill {{ $tone }}">{{ $label }}</span> {{ $passengerGroup['detail'] }}</p>
+            @endif
+        </div>
+    @endif
+
     <div class="grid">
         <div class="card stat"><div class="label">Waiting at {{ $decision->dep }}</div><div class="value">{{ number_format($decision->waiting) }}</div></div>
         <div class="card stat"><div class="label">Wanted it to fly direct</div><div class="value">{{ number_format($decision->wanted_terminus) }}</div></div>
@@ -51,10 +63,10 @@
         </div>
     @endif
 
-    <h2>What the waiting passengers decided</h2>
-    <p class="muted">Passengers with the same destination and the same number of flights already taken always decide alike, so they are shown together.</p>
+    <h2>Who weighed {{ $decision->callsign }}</h2>
+    <p class="muted">Passengers who wanted this flight, or weighed it as a connection and turned it down. Passengers with the same destination and the same number of flights already taken always decide alike, so they are shown together.</p>
     @if ($groups->isEmpty())
-        <div class="card empty">Nobody was waiting.</div>
+        <div class="card empty">{{ $unaffected->isEmpty() ? 'Nobody was waiting.' : 'Nobody waiting here wanted or weighed this flight.' }}</div>
     @else
         <div class="table-scroll">
             <table>
@@ -82,6 +94,44 @@
                     @endforeach
                 </tbody>
             </table>
+        </div>
+    @endif
+
+    @if ($unaffected->isNotEmpty())
+        @php
+            $reasonText = [
+                'holds_for_direct' => 'Holding out for a direct flight',
+                'out_of_flights' => 'Out of flights - only a direct flight will do',
+                'no_connection' => 'No flight here can be a connection',
+                'no_flights' => 'Nothing else on the ground',
+                'chose_other' => 'Chose another flight on the ground',
+                'no_onward_route' => 'No stop with a way on to their destination',
+                'all_farther' => 'Every connection lands farther away',
+            ];
+        @endphp
+        <h2>Everyone else</h2>
+        <div class="card">
+            <p style="margin-top:0">{{ number_format($unaffected->sum('count')) }} more passengers, bound for {{ number_format($unaffected->pluck('dest')->unique()->count()) }} destinations, weren't waiting for this flight:</p>
+            @foreach ($unaffectedByReason as $reason => $r)
+                <details>
+                    <summary>{{ $reasonText[$reason] ?? $reason }} · {{ number_format($r['passengers']) }} passengers, {{ $r['groups']->count() }} destinations</summary>
+                    <div class="table-scroll" style="margin:8px 0 12px">
+                        <table>
+                            <thead><tr><th>Going to</th><th class="num">Flown</th><th class="num">Passengers</th><th>Why</th></tr></thead>
+                            <tbody>
+                                @foreach ($r['groups'] as $g)
+                                    <tr>
+                                        <td class="mono">{{ $g['dest'] }}</td>
+                                        <td class="num">{{ $g['legs'] }}</td>
+                                        <td class="num">{{ number_format($g['count']) }}</td>
+                                        <td>{{ $g['detail'] }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+            @endforeach
         </div>
     @endif
 

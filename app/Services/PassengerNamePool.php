@@ -5,60 +5,96 @@ namespace App\Services;
 use App\Models\Passenger;
 use App\Models\PassengerName;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Facades\DB;
 
 /**
- * Centralizes the passenger name pool's claim/release lifecycle, so
- * GeneratePassengerItineraries, PassengerBoardingEngine, and
- * ExpireStrandedPassengers never duplicate this logic. A name is claimed
- * when a passenger is generated and released once that passenger's own
- * record reaches a terminal state (completed or stranded) - never tied to
- * the 7-day expiry timer itself, which is a separate concern.
+ * A shared pool of realistic names (config('passengers.name_pool.target'), filled from randomuser.me by
+ * TopUpPassengerNamePool) that every passenger draws from at random. Names are reused freely: with a pool this size
+ * two travellers rarely share one, and when they do it is no stranger than two John Smiths on one flight. Names
+ * used to be held by one passenger at a time and handed back when their trip ended, which left every passenger
+ * generated while they were all taken without a name.
+ *
+ * passenger_names.in_use is left over from that and no longer read.
  */
 class PassengerNamePool
 {
+    /** @var array{0: int, 1: int}|null lowest and highest name id */
+    private ?array $idRange = null;
+
     /**
-     * Atomically claims up to $count available names, marking them in_use.
-     * Returns fewer than $count (possibly zero) if the pool doesn't have
-     * enough available - callers must handle a passenger getting no name.
+     * $count names picked at random, with repeats possible. Empty only while the pool is.
      *
      * @return Collection<int, PassengerName>
      */
-    public function claimBatch(int $count): Collection
+    public function pick(int $count): Collection
     {
         if ($count <= 0) {
             return new Collection;
         }
 
-        return DB::transaction(function () use ($count) {
-            $ids = PassengerName::where('in_use', false)
+        $this->idRange ??= [(int) PassengerName::min('id'), (int) PassengerName::max('id')];
+        [$min, $max] = $this->idRange;
+
+        if ($max === 0) {
+            $this->idRange = null;
+
+            return new Collection;
+        }
+
+        // Ids are never deleted, so nearly every random id in the range is a name. One that isn't is drawn again.
+        $picked = new Collection;
+
+        for ($attempt = 0; $attempt < 3 && $picked->count() < $count; $attempt++) {
+            $ids = [];
+
+            for ($i = $picked->count(); $i < $count; $i++) {
+                $ids[] = random_int($min, $max);
+            }
+
+            $names = PassengerName::whereIn('id', array_unique($ids))->get()->keyBy('id');
+
+            foreach ($ids as $id) {
+                if (isset($names[$id])) {
+                    $picked->push($names[$id]);
+                }
+            }
+        }
+
+        return $picked;
+    }
+
+    /**
+     * Gives a name to every passenger still under way who has none - generated while the pool was empty, or before
+     * names were reused. They show as "Passenger #id" until then.
+     *
+     * @return int Passengers named.
+     */
+    public function nameTheNameless(): int
+    {
+        $named = 0;
+
+        while (true) {
+            $ids = Passenger::whereNull('name_id')
+                ->whereNotIn('status', Passenger::ENDED_STATUSES)
                 ->orderBy('id')
-                ->limit($count)
-                ->lockForUpdate()
+                ->limit(1000)
                 ->pluck('id');
 
             if ($ids->isEmpty()) {
-                return new Collection;
+                return $named;
             }
 
-            PassengerName::whereIn('id', $ids)->update(['in_use' => true]);
+            $names = $this->pick($ids->count());
 
-            return PassengerName::whereIn('id', $ids)->get();
-        });
-    }
+            if ($names->isEmpty()) {
+                return $named;
+            }
 
-    public function release(Passenger $passenger): void
-    {
-        if ($passenger->name_id === null) {
-            return;
+            foreach ($names->values() as $i => $name) {
+                Passenger::where('id', $ids[$i])->whereNull('name_id')->update(['name_id' => $name->id]);
+            }
+
+            $named += $names->count();
         }
-
-        PassengerName::where('id', $passenger->name_id)->update(['in_use' => false]);
-    }
-
-    public function availableCount(): int
-    {
-        return PassengerName::where('in_use', false)->count();
     }
 
     public function totalCount(): int
