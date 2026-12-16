@@ -12,6 +12,8 @@ use App\Models\PassengerFlightHistory;
 use App\Models\User;
 use App\Services\InternationalDestinationRouter;
 use App\Services\PassengerBoardingEngine;
+use App\Services\PassengerNamePool;
+use App\Services\PassengerOptions;
 use App\Services\TrafficGraphService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -255,10 +257,22 @@ class PassengerConsoleTest extends TestCase
         app(TrafficGraphService::class)->refresh();
 
         $passenger = $this->waitingPassenger('YPPH', 'YBAS');
-        $options = app(\App\Services\PassengerOptions::class)->for($passenger);
+        $options = app(PassengerOptions::class)->for($passenger);
 
         $this->assertStringContainsString('waits for a direct flight', $options['connections_blocked']);
         $this->assertSame([], $options['vias']);
+    }
+
+    public function test_the_direct_option_counts_only_flights_the_passengers_way(): void
+    {
+        $this->flights('YPPH', 'YBAS', 2);
+        $this->flights('YBAS', 'YPPH', 7);
+        app(TrafficGraphService::class)->refresh();
+
+        $options = app(PassengerOptions::class)->for($this->waitingPassenger('YPPH', 'YBAS'));
+
+        $this->assertSame(2, $options['direct']['flights']);
+        $this->assertSame(7, $options['direct']['other_way']);
     }
 
     public function test_the_live_map_offers_the_console_only_to_those_who_can_open_it(): void
@@ -287,7 +301,7 @@ class PassengerConsoleTest extends TestCase
             'passengers.daily_generation_target' => 200,
         ]);
 
-        app(GeneratePassengerItineraries::class)->handle(app(TrafficGraphService::class), app(\App\Services\PassengerNamePool::class));
+        app(GeneratePassengerItineraries::class)->handle(app(TrafficGraphService::class), app(PassengerNamePool::class));
 
         // YSSY is full, and YMAY's weight is 1 in 40,000 of the draws - it used to receive all 200 (capped at 50).
         $this->assertSame(0, Passenger::where('origin_icao', 'YSSY')->count());

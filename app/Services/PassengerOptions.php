@@ -8,6 +8,7 @@ use App\Models\InternationalDestination;
 use App\Models\Passenger;
 use App\Models\PassengerFlightHistory;
 use App\Support\GreatCircle;
+use Illuminate\Support\Collection;
 
 /**
  * Every way a waiting passenger could get to their destination from where they are, by the same rules
@@ -35,7 +36,12 @@ class PassengerOptions
         $legs = PassengerFlightHistory::where('passenger_id', $passenger->id)->count();
         $maxHops = (int) config('passengers.max_hops');
         $hopsLeft = $maxHops - $legs - 1;
-        $directFlights = (int) ($fromHere[$destination] ?? 0);
+        // What the panel shows: flights flown the passenger's way, the only ones a direct itinerary is made from
+        // (min_direct_flights). Holding out for a direct flight still goes by both ways, as the boarding engine does.
+        $directional = $this->graph->directionalWeights();
+        $directFlights = (int) ($directional[$current][$destination] ?? 0);
+        $otherWay = (int) ($directional[$destination][$current] ?? 0);
+        $bothWays = (int) ($fromHere[$destination] ?? 0);
         $threshold = (int) config('passengers.direct_flight_threshold');
         $minConnectionFlights = (int) config('passengers.min_connection_flights');
 
@@ -48,7 +54,7 @@ class PassengerOptions
         $connectionsBlocked = match (true) {
             $hopsLeft < 1 => "Has taken {$legs} of {$maxHops} flights, so only a flight straight to {$destination} will do.",
             $tier1Pair => "{$current} and {$destination} are both Tier 1, so waits for a direct flight.",
-            $directFlights >= $threshold => "{$directFlights} direct flights in 8 weeks (at least {$threshold}), so waits for a direct flight.",
+            $bothWays >= $threshold => "{$bothWays} flights between {$current} and {$destination} in 8 weeks (at least {$threshold}), so waits for a direct flight.",
             default => null,
         };
 
@@ -131,7 +137,7 @@ class PassengerOptions
             'destination' => $destination,
             'legs' => $legs,
             'max_hops' => $maxHops,
-            'direct' => ['flights' => $directFlights, 'on_ground' => $onGroundNow->where('arr', $destination)->pluck('callsign')->values()],
+            'direct' => ['flights' => $directFlights, 'other_way' => $otherWay, 'on_ground' => $onGroundNow->where('arr', $destination)->pluck('callsign')->values()],
             'connections_blocked' => $connectionsBlocked,
             'vias' => array_map(fn (array $via) => $via + [
                 'on_ground' => $onGroundNow->where('arr', $via['icao'])->pluck('callsign')->values(),
@@ -142,7 +148,7 @@ class PassengerOptions
         ];
     }
 
-    /** @param  \Illuminate\Support\Collection<string, Airport>  $airports */
+    /** @param  Collection<string, Airport>  $airports */
     private function distance(string $from, string $to, $airports): ?float
     {
         $a = $airports->get($from);

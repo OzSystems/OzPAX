@@ -571,7 +571,8 @@ const RULED_OUT_TEXT = {
 function optionsPanelHtml(detail, o) {
     const nowFlights = (callsigns) => (callsigns.length ? ` · <strong>on the ground now: ${callsigns.map(esc).join(', ')}</strong>` : '');
     const direct = `<div class="row"><span>${legendDot(OPTION_DIRECT_COLOR)}<strong>Direct to ${esc(o.destination)}</strong></span><span class="num">${fmt(o.direct.flights)}</span></div>`
-        + `<div class="row indent panel-muted"><span>${o.direct.flights > 0 ? 'flights in 8 weeks' : 'no direct flight in 8 weeks'}${nowFlights(o.direct.on_ground)}</span></div>`;
+        + `<div class="row indent panel-muted"><span>${o.direct.flights > 0 ? `flown ${esc(o.current)} → ${esc(o.destination)} in 8 weeks` : `nobody flew ${esc(o.current)} → ${esc(o.destination)} in 8 weeks`}`
+        + `${o.direct.other_way > 0 ? ` (${fmt(o.direct.other_way)} the other way, not counted)` : ''}${nowFlights(o.direct.on_ground)}</span></div>`;
 
     let connections;
 
@@ -784,12 +785,41 @@ document.addEventListener('click', (e) => {
 
 // --- Side panels ---
 
+// The top of the stats panel: flights being tracked, then every passenger
+// itinerary under way, broken down by where those passengers are.
+function summaryHtml({ airborne, onGround, waiting, boardedOnGround, flying }) {
+    const itineraries = waiting + boardedOnGround + flying;
+    const parts = [
+        { label: 'Waiting for a flight', value: waiting, color: '#64748b' },
+        { label: 'Boarded, on the ground', value: boardedOnGround, color: '#fbbf24' },
+        { label: 'In the air', value: flying, color: '#7dd3fc' },
+    ];
+    const share = (value) => (itineraries ? (value / itineraries) * 100 : 0);
+
+    return `<div class="summary">`
+        + `<div class="summary-block">`
+        + `<span class="summary-value">${fmt(airborne + onGround)}</span><span class="summary-label">Tracked flights</span>`
+        + `<div class="summary-sub">${fmt(airborne)} in the air · ${fmt(onGround)} on the ground</div>`
+        + `</div>`
+        + `<div class="summary-block">`
+        + `<span class="summary-value">${fmt(itineraries)}</span><span class="summary-label">Passenger itineraries</span>`
+        + `<div class="stack" role="img" aria-label="${parts.map((p) => `${p.label} ${fmt(p.value)}`).join(', ')}">`
+        + parts.filter((p) => p.value > 0).map((p) => `<span style="width:${share(p.value)}%;background:${p.color}"></span>`).join('')
+        + `</div>`
+        + parts.map((p) => `<div class="row"><span>${legendDot(p.color)}${p.label}</span><span class="num">${fmt(p.value)}</span></div>`).join('')
+        + `</div>`
+        + `</div>`;
+}
+
 function renderStats() {
     const stats = document.getElementById('stats-body');
     if (!stats) return;
 
+    const onBoard = (features) => features.reduce((sum, f) => sum + Number(f.properties.manifest_count ?? 0), 0);
     const airborne = flightsData.features.length;
-    const flying = flightsData.features.reduce((sum, f) => sum + Number(f.properties.manifest_count ?? 0), 0);
+    const onGround = groundFlights.length;
+    const flying = onBoard(flightsData.features);
+    const boardedOnGround = onBoard(groundFlights); // doors closed, not yet airborne
     const waiting = airportsData.features.reduce((sum, f) => sum + Number(f.properties.passengers_total ?? 0), 0);
 
     // Deliberately no tier color on the bars - this list ranks *live*
@@ -812,11 +842,7 @@ function renderStats() {
     const tiers = [1, 2, 3, 4, 5].map((tier) => `<span>${legendDot(TIER_COLOR_HEX[tier])}T${tier}</span>`).join('');
 
     stats.innerHTML = `
-        <div class="tiles">
-            <div class="tile"><span class="value">${fmt(airborne)}</span><span class="label">Airborne</span></div>
-            <div class="tile"><span class="value">${fmt(flying)}</span><span class="label">PAX flying</span></div>
-            <div class="tile"><span class="value">${fmt(waiting)}</span><span class="label">PAX waiting</span></div>
-        </div>
+        ${summaryHtml({ airborne, onGround, waiting, boardedOnGround, flying })}
         <div class="heading">Busiest right now</div>
         ${rows}
         <div class="heading">Aircraft</div>
