@@ -83,10 +83,10 @@ class PassengerOptions
             ->pluck('callsign')
             ->values();
 
-        $coords = Airport::whereIn('icao', array_unique([$current, $destination, ...$stops]))
+        $routeAirports = Airport::whereIn('icao', array_unique([$current, $destination, ...$stops]))
             ->where(fn ($q) => $q->where('lat', '!=', 0)->orWhere('lon', '!=', 0))
-            ->get(['icao', 'lat', 'lon'])
-            ->mapWithKeys(fn (Airport $a) => [$a->icao => [(float) $a->lon, (float) $a->lat]]);
+            ->get(['icao', 'name', 'tier', 'lat', 'lon']);
+        $coords = $routeAirports->mapWithKeys(fn (Airport $a) => [$a->icao => [(float) $a->lon, (float) $a->lat]]);
 
         return [
             'current' => $current,
@@ -102,6 +102,8 @@ class PassengerOptions
             'ruled_out' => $ruledOut,
             'airborne' => $airborne,
             'coords' => $coords,
+            // So the map can mark an airport on a route even with nothing flying to, from or waiting at it now
+            'airports' => $routeAirports->mapWithKeys(fn (Airport $a) => [$a->icao => ['name' => $a->name, 'tier' => $a->tier]]),
         ];
     }
 

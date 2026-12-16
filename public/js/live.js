@@ -203,6 +203,9 @@ function applySelection() {
         map.getSource('passenger-options')?.setData(emptyCollection());
     }
 
+    // Quiet airports on a passenger's routes are marked only while their options are on show
+    map.getSource('airports')?.setData(selection?.type === 'options' ? airportsWithOptions(selection.options) : airportsData);
+
     // Shows or hides everything for an options view (selectionFocus) - and puts it all back after one
     applyLayerSettings();
 
@@ -526,6 +529,33 @@ document.addEventListener('click', (e) => {
  * While a passenger's options are on show, the map shows only them: the airports on any of the routes, and the
  * aircraft flying one of those legs right now. Read by applyLayerSettings; null otherwise.
  */
+/**
+ * The airports source while a passenger's options are on show: the live airports plus any airport on one of their
+ * routes that isn't there - the live map only marks an airport with a flight to or from it or passengers waiting,
+ * so a quiet destination or stop would otherwise have its routes ending at nothing.
+ */
+function airportsWithOptions(options) {
+    const known = new Set(airportsData.features.map((f) => f.properties.icao));
+    const extra = optionAirports(options)
+        .filter((icao) => !known.has(icao) && options.coords?.[icao])
+        .map((icao) => ({
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: options.coords[icao] },
+            properties: {
+                icao,
+                name: options.airports?.[icao]?.name ?? icao,
+                tier: options.airports?.[icao]?.tier ?? null,
+                departures: 0,
+                arrivals: 0,
+                total: 0,
+                passengers_json: null,
+                passengers_total: 0,
+            },
+        }));
+
+    return extra.length ? attachLatProperty({ ...airportsData, features: [...airportsData.features, ...extra] }) : airportsData;
+}
+
 function selectionFocus() {
     if (selection?.type !== 'options') return null;
 
