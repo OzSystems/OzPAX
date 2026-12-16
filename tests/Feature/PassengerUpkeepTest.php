@@ -29,18 +29,18 @@ class PassengerUpkeepTest extends TestCase
     {
         parent::setUp();
         Carbon::setTestNow('2026-12-16 09:00:00');
-        config(['passengers.purge_unflown_after_weeks' => 8]);
+        config(['passengers.purge_unflown_after_days' => 14, 'passengers.stranding_dampening_window_days' => 14]);
     }
 
     public function test_only_old_passengers_who_never_flew_are_purged(): void
     {
-        $old = $this->passenger('stranded', weeksAgo: 9);
-        $oldCancelled = $this->passenger('cancelled', weeksAgo: 9);
-        $recent = $this->passenger('stranded', weeksAgo: 7);
-        $flew = $this->passenger('stranded', weeksAgo: 9);
+        $old = $this->passenger('stranded', daysAgo: 15);
+        $oldCancelled = $this->passenger('cancelled', daysAgo: 15);
+        $recent = $this->passenger('stranded', daysAgo: 13);
+        $flew = $this->passenger('stranded', daysAgo: 15);
         PassengerFlightHistory::create(['passenger_id' => $flew->id, 'callsign' => 'QFA1', 'dep' => 'YSSY', 'arr' => 'YMML', 'landed_at' => now()->subWeeks(10)]);
-        $completed = $this->passenger('completed', weeksAgo: 9);
-        $waiting = $this->passenger('waiting', weeksAgo: 9);
+        $completed = $this->passenger('completed', daysAgo: 15);
+        $waiting = $this->passenger('waiting', daysAgo: 15);
         PassengerEvent::record([$old->id], PassengerEvent::STRANDED, 'YSSY', 'stranded');
 
         $job = new PurgeUnflownPassengers;
@@ -54,6 +54,16 @@ class PassengerUpkeepTest extends TestCase
         $this->assertNotNull($completed->fresh());
         $this->assertNotNull($waiting->fresh());
         $this->assertSame(0, PassengerEvent::where('passenger_id', $old->id)->count());
+    }
+
+    public function test_the_purge_never_comes_sooner_than_the_stranding_window(): void
+    {
+        config(['passengers.purge_unflown_after_days' => 3, 'passengers.stranding_dampening_window_days' => 14]);
+        $insideWindow = $this->passenger('stranded', daysAgo: 10);
+
+        app()->call([new PurgeUnflownPassengers, 'handle']);
+
+        $this->assertNotNull($insideWindow->fresh());
     }
 
     public function test_names_are_shared_so_nobody_goes_without(): void
@@ -79,8 +89,8 @@ class PassengerUpkeepTest extends TestCase
             }
         });
 
-        $nameless = $this->passenger('waiting', weeksAgo: 0);
-        $ended = $this->passenger('stranded', weeksAgo: 0);
+        $nameless = $this->passenger('waiting', daysAgo: 0);
+        $ended = $this->passenger('stranded', daysAgo: 0);
 
         app()->call([new TopUpPassengerNamePool, 'handle']);
 
@@ -115,9 +125,9 @@ class PassengerUpkeepTest extends TestCase
         $this->assertSame(['YBRM', 'YBRM', 'waiting'], [$passenger->origin_icao, $passenger->current_icao, $passenger->status]);
     }
 
-    private function passenger(string $status, int $weeksAgo): Passenger
+    private function passenger(string $status, int $daysAgo): Passenger
     {
-        $at = now()->subWeeks($weeksAgo);
+        $at = now()->subDays($daysAgo);
         $passenger = Passenger::create([
             'origin_icao' => 'YSSY', 'destination_icao' => 'YMML', 'current_icao' => 'YSSY', 'status' => $status,
             'generated_at' => $at, 'last_movement_at' => $at, 'expires_at' => $at->copy()->addDays(7),

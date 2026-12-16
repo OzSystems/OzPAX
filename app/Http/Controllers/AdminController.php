@@ -63,7 +63,7 @@ class AdminController extends Controller
 
         return $this->done($job->purged === 0
             ? 'No old stranded passengers to purge.'
-            : 'Deleted '.number_format($job->purged).' passengers stranded over '.config('passengers.purge_unflown_after_weeks').' weeks ago who never flew.');
+            : 'Deleted '.number_format($job->purged).' passengers stranded over '.PurgeUnflownPassengers::days().' days ago who never flew.');
     }
 
     public function reclassifyAirports(): RedirectResponse

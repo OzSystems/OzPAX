@@ -24,7 +24,7 @@
                 @csrf
                 <button class="btn" type="submit">Reclassify VATPAC airports</button>
             </form>
-            <form method="POST" action="{{ route('admin.passengers.purge') }}" data-confirm="Delete passengers stranded or cancelled over {{ config('passengers.purge_unflown_after_weeks') }} weeks ago who never took a flight?">
+            <form method="POST" action="{{ route('admin.passengers.purge') }}" data-confirm="Delete passengers stranded or cancelled over {{ \App\Jobs\PurgeUnflownPassengers::days() }} days ago who never took a flight?">
                 @csrf
                 <button class="btn" type="submit">Purge old stranded passengers</button>
             </form>

@@ -173,10 +173,10 @@ return [
     // itinerary is marked stranded - see ExpireStrandedPassengers.
     'expiry_days' => 7,
 
-    // Passengers stranded (or cleared) this many weeks ago who never took a single flight are deleted - see
-    // PurgeUnflownPassengers. Nothing reads them after the stranding window above; anyone who flew is kept for
-    // pilots' stats.
-    'purge_unflown_after_weeks' => 8,
+    // Days after their trip ended that passengers stranded (or cleared) without ever taking a flight are deleted -
+    // see PurgeUnflownPassengers. Nothing reads them once they're older than stranding_dampening_window_days, and
+    // the job never purges sooner than that window, whatever this says. Anyone who flew is kept for pilots' stats.
+    'purge_unflown_after_days' => 14,
 
     // How far back to look when holding back an airport that keeps failing to
     // move its passengers on. An airport's share of new passengers is cut by

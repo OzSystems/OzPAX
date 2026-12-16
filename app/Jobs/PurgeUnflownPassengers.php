@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Deletes passengers whose itinerary ended (stranded, or cleared by a Lead Developer) more than
- * config('passengers.purge_unflown_after_weeks') ago without them ever taking a flight. Nothing reads them after
+ * PurgeUnflownPassengers::days() ago without them ever taking a flight. Nothing reads them after
  * that: holding back an airport for stranding only looks back config('passengers.stranding_dampening_window_days'),
  * and pilots' stats and the roundup only count passengers through the flights they flew
  * (passenger_flight_history). Anyone who flew even one leg is kept, for those stats. Their names were already
@@ -30,6 +30,15 @@ class PurgeUnflownPassengers implements ShouldQueue
     /** How many were deleted - read by AdminController after running it by hand. */
     public int $purged = 0;
 
+    /**
+     * config('passengers.purge_unflown_after_days'), but never less than the stranding window - holding back an
+     * airport for stranding still counts every stranding inside it.
+     */
+    public static function days(): int
+    {
+        return max((int) config('passengers.purge_unflown_after_days'), (int) config('passengers.stranding_dampening_window_days'));
+    }
+
     public function middleware(): array
     {
         return [(new WithoutOverlapping('purge-unflown-passengers'))->dontRelease()->expireAfter(300)];
@@ -37,7 +46,7 @@ class PurgeUnflownPassengers implements ShouldQueue
 
     public function handle(): void
     {
-        $cutoff = now()->subWeeks(config('passengers.purge_unflown_after_weeks'));
+        $cutoff = now()->subDays(self::days());
 
         Passenger::query()
             ->whereIn('status', ['stranded', 'cancelled'])
@@ -51,6 +60,6 @@ class PurgeUnflownPassengers implements ShouldQueue
                 $this->purged += Passenger::whereIn('id', $ids)->delete();
             });
 
-        Log::info("PurgeUnflownPassengers: deleted {$this->purged} passengers who ended over ".config('passengers.purge_unflown_after_weeks').' weeks ago without flying.');
+        Log::info("PurgeUnflownPassengers: deleted {$this->purged} passengers who ended over ".self::days().' days ago without flying.');
     }
 }
