@@ -30,7 +30,7 @@ use Illuminate\Support\Facades\DB;
  *
  * A leg into or out of a curated international_destinations hub only
  * contributes an edge if its VATPAC-side airport is flagged
- * is_international_gateway (see computeEdgeWeights) - since every path to
+ * is_international_gateway (see computeEdges) - since every path to
  * an international destination necessarily ends with such a leg, this is
  * enough to guarantee any itinerary reaching one always transits a real
  * international gateway, without the widest-path search itself needing to
@@ -49,7 +49,7 @@ use Illuminate\Support\Facades\DB;
  * decent edges on both sides.
  *
  * No edge shorter than config('passengers.min_flight_distance_nm')
- * (great-circle) is ever added to the graph at all (see computeEdgeWeights)
+ * (great-circle) is ever added to the graph at all (see computeEdges)
  * - unlike the min_connection_flights rule below, this applies uniformly to
  * every edge including a path's direct/first leg, since a short hop like
  * YBCG->YBBN isn't a realistic passenger flight regardless of whether it's
@@ -96,13 +96,15 @@ class TrafficGraphService
     // be routed to.
     private const UNKNOWN_AERODROME_ICAO = 'ZZZZ';
 
-    private const EDGE_CACHE_KEY = 'traffic-graph:edge-weights:v2';
+    private const EDGE_CACHE_KEY = 'traffic-graph:edge-weights:v3';
 
-    private const MATRIX_CACHE_KEY = 'traffic-graph:widest-path:v2';
+    private const MATRIX_CACHE_KEY = 'traffic-graph:widest-path:v3';
 
-    private const HOP_MATRIX_CACHE_KEY = 'traffic-graph:widest-path-by-hop:v2';
+    private const HOP_MATRIX_CACHE_KEY = 'traffic-graph:widest-path-by-hop:v3';
 
-    private const HOP_ELIGIBLE_CACHE_KEY = 'traffic-graph:hop-eligible-icaos:v2';
+    private const HOP_ELIGIBLE_CACHE_KEY = 'traffic-graph:hop-eligible-icaos:v3';
+
+    private const DIRECTIONAL_CACHE_KEY = 'traffic-graph:directional:v3';
 
     /** @var array<string, array<string, int>>|null */
     private ?array $edgeWeights = null;
@@ -116,6 +118,9 @@ class TrafficGraphService
     /** @var array<string, true>|null */
     private ?array $hopEligibleIcaos = null;
 
+    /** @var array<string, array<string, int>>|null */
+    private ?array $directional = null;
+
     /**
      * @return array<string, array<string, int>> [fromIcao => [toIcao => flight count]] over the trailing window.
      */
@@ -124,7 +129,23 @@ class TrafficGraphService
         return $this->edgeWeights ??= Cache::store(self::CACHE_STORE)->remember(
             self::EDGE_CACHE_KEY,
             self::CACHE_TTL_SECONDS,
-            fn () => $this->computeEdgeWeights()
+            fn () => $this->computeEdges()['both']
+        );
+    }
+
+    /**
+     * Flights actually flown in each direction over the trailing window, by the same filters as edgeWeights() -
+     * which, unlike this, counts a flight as evidence for both directions. A direct itinerary is only generated
+     * along a route flown its way often enough (see computeWidestPathMatrixByHopCount).
+     *
+     * @return array<string, array<string, int>> [fromIcao => [toIcao => flights flown from -> to]]
+     */
+    public function directionalWeights(): array
+    {
+        return $this->directional ??= Cache::store(self::CACHE_STORE)->remember(
+            self::DIRECTIONAL_CACHE_KEY,
+            self::CACHE_TTL_SECONDS,
+            fn () => $this->computeEdges()['directional']
         );
     }
 
@@ -269,12 +290,13 @@ class TrafficGraphService
      */
     public function refresh(): void
     {
-        $this->edgeWeights = $this->computeEdgeWeights();
+        ['both' => $this->edgeWeights, 'directional' => $this->directional] = $this->computeEdges();
         $this->hopEligibleIcaos = $this->computeHopEligibleIcaos();
         $this->matrix = $this->computeWidestPathMatrix($this->edgeWeights);
         $this->matrixByHop = $this->computeWidestPathMatrixByHopCount($this->edgeWeights);
 
         Cache::store(self::CACHE_STORE)->put(self::EDGE_CACHE_KEY, $this->edgeWeights, self::CACHE_TTL_SECONDS);
+        Cache::store(self::CACHE_STORE)->put(self::DIRECTIONAL_CACHE_KEY, $this->directional, self::CACHE_TTL_SECONDS);
         Cache::store(self::CACHE_STORE)->put(self::HOP_ELIGIBLE_CACHE_KEY, $this->hopEligibleIcaos, self::CACHE_TTL_SECONDS);
         Cache::store(self::CACHE_STORE)->put(self::MATRIX_CACHE_KEY, $this->matrix, self::CACHE_TTL_SECONDS);
         Cache::store(self::CACHE_STORE)->put(self::HOP_MATRIX_CACHE_KEY, $this->matrixByHop, self::CACHE_TTL_SECONDS);
@@ -305,9 +327,9 @@ class TrafficGraphService
     }
 
     /**
-     * @return array<string, array<string, int>>
+     * @return array{both: array<string, array<string, int>>, directional: array<string, array<string, int>>}
      */
-    private function computeEdgeWeights(): array
+    private function computeEdges(): array
     {
         $since = Carbon::now()->subWeeks(CalculateAirportTiers::WINDOW_WEEKS);
 
@@ -333,6 +355,7 @@ class TrafficGraphService
         $minFlightDistanceNm = config('passengers.min_flight_distance_nm');
 
         $weights = [];
+        $directional = [];
 
         foreach ($rows as $row) {
             $cnt = (int) $row->cnt;
@@ -391,9 +414,10 @@ class TrafficGraphService
             // observed counts rather than one overwriting the other.
             $weights[$row->dep][$row->arr] = ($weights[$row->dep][$row->arr] ?? 0) + $cnt;
             $weights[$row->arr][$row->dep] = ($weights[$row->arr][$row->dep] ?? 0) + $cnt;
+            $directional[$row->dep][$row->arr] = ($directional[$row->dep][$row->arr] ?? 0) + $cnt;
         }
 
-        return $weights;
+        return ['both' => $weights, 'directional' => $directional];
     }
 
     private function isUnresolved(?Airport $coord): bool
@@ -441,13 +465,37 @@ class TrafficGraphService
      */
     private function computeWidestPathMatrixByHopCount(array $edges): array
     {
-        $dist = $edges;
+        // Direct itineraries: only along a route flown THEIR way at least min_direct_flights times. The
+        // both-ways count lets a route flown only the other way look like a real service, and one or two
+        // flights in 8 weeks almost never turns up again before the passenger gives up (expiry_days).
+        $minDirect = config('passengers.min_direct_flights');
+        $direct = [];
+
+        foreach ($this->directionalWeights() as $from => $row) {
+            foreach ($row as $to => $flights) {
+                if ($flights >= $minDirect && isset($edges[$from][$to])) {
+                    $direct[$from][$to] = $flights;
+                }
+            }
+        }
+
+        // Connecting itineraries: paths of exactly that many legs, every leg a real connection (see
+        // extendByOneHop), built separately so a thin direct route never sneaks back in as a "connection".
         $hopEligible = $this->hopEligibleIcaos();
-        $byHop = [1 => $dist];
+        $exact = $edges;
+        $byHop = [1 => $direct];
 
         for ($hop = 2; $hop <= config('passengers.max_hops'); $hop++) {
-            $dist = $this->extendByOneHop($dist, $edges, $hopEligible);
-            $byHop[$hop] = $dist;
+            $exact = $this->extendByOneHop($exact, $edges, $hopEligible, carry: false);
+            $cumulative = $byHop[$hop - 1];
+
+            foreach ($exact as $from => $row) {
+                foreach ($row as $to => $weight) {
+                    $cumulative[$from][$to] = max($cumulative[$from][$to] ?? 0, $weight);
+                }
+            }
+
+            $byHop[$hop] = $cumulative;
         }
 
         return $byHop;
@@ -479,9 +527,10 @@ class TrafficGraphService
      * @param  array<string, true>  $hopEligible
      * @return array<string, array<string, int>>
      */
-    private function extendByOneHop(array $dist, array $edges, array $hopEligible, ?string $excludeMid = null): array
+    private function extendByOneHop(array $dist, array $edges, array $hopEligible, ?string $excludeMid = null, bool $carry = true): array
     {
-        $next = $dist;
+        // Without $carry, only paths exactly one leg longer than $dist's
+        $next = $carry ? $dist : [];
         $minConnectionFlights = config('passengers.min_connection_flights');
 
         foreach ($edges as $mid => $outEdges) {

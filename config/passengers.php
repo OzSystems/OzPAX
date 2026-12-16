@@ -48,6 +48,16 @@ return [
     // flown directly is always accepted regardless of count.
     'min_connection_flights' => 10,
 
+    // A DIRECT itinerary (one flight, origin straight to destination) is only
+    // generated where at least this many flights went that way - that way
+    // only, not counting the other direction - over the trailing window (see
+    // TrafficGraphService::computeWidestPathMatrixByHopCount). Lower than
+    // min_connection_flights because a direct passenger needs one flight to
+    // turn up before expiry_days, a connecting one needs two: at 5, about
+    // half of direct passengers would see their flight within a week, about
+    // the same as a connecting passenger needing two legs of 10.
+    'min_direct_flights' => 5,
+
     // When a passenger's current airport and destination have this many or
     // more flights on record between them (a direct 1-hop edge count, not a
     // widest-path score), boarding holds out for that direct flight rather
@@ -134,7 +144,12 @@ return [
     // another's entire outbound demand). Lower toward 0 for a more varied
     // destination spread; raise toward 1 to track real traffic volume more
     // closely. See GeneratePassengerItineraries::weightDestinationsByTier.
-    'destination_score_exponent' => 0.25,
+    //
+    // 0.35: big routes stay close to each other (YMML->YSSY at 600 flights is
+    // only ~1.3x as likely as YMML->YBBN at 300), while a thin route is no
+    // longer nearly as likely as a busy one (a 5-flight route is ~2.9x less
+    // likely than a 100-flight one, against ~2.1x at 0.25).
+    'destination_score_exponent' => 0.35,
 
     // Draws per generation run (GeneratePassengerItineraries runs HOURLY -
     // see routes/console.php - despite the key's name). Each draw picks an

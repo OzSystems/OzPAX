@@ -129,6 +129,45 @@ class PassengerBoardingTest extends TestCase
         $this->assertSame(0, $graph->widestPath('YSSY', 'YMHB'), 'but it is too thin to connect from');
     }
 
+    public function test_a_direct_itinerary_needs_flights_its_own_way(): void
+    {
+        config(['passengers.min_direct_flights' => 5]);
+        $this->flights('YPAD', 'YPPH', 6); // only ever flown west
+
+        $graph = app(TrafficGraphService::class);
+        $graph->refresh();
+
+        $this->assertArrayHasKey('YPPH', $graph->reachableDestinationsByHopCount('YPAD')[1]);
+        $this->assertArrayNotHasKey('YPAD', $graph->reachableDestinationsByHopCount('YPPH')[1], 'flights the other way are no service this way');
+    }
+
+    public function test_a_direct_itinerary_needs_enough_flights(): void
+    {
+        config(['passengers.min_direct_flights' => 5]);
+        $this->flights('YSSY', 'YMHB', 4);
+
+        $graph = app(TrafficGraphService::class);
+        $graph->refresh();
+
+        $byHop = $graph->reachableDestinationsByHopCount('YSSY');
+        $this->assertArrayNotHasKey('YMHB', $byHop[1] + $byHop[2] + $byHop[3]);
+    }
+
+    public function test_a_destination_too_thin_to_fly_direct_can_still_be_a_connection(): void
+    {
+        config(['passengers.min_direct_flights' => 5]);
+        $this->flights('YSSY', 'YMHB', 2);
+        $this->flights('YSSY', 'YMML', 20);
+        $this->flights('YMML', 'YMHB', 20);
+
+        $graph = app(TrafficGraphService::class);
+        $graph->refresh();
+
+        $byHop = $graph->reachableDestinationsByHopCount('YSSY');
+        $this->assertArrayNotHasKey('YMHB', $byHop[1]);
+        $this->assertSame(20, $byHop[2]['YMHB']);
+    }
+
     private function flights(string $a, string $b, int $count): void
     {
         $rows = [];
