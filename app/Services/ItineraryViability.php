@@ -29,15 +29,38 @@ class ItineraryViability
     public const RECENT_HOURS = 2;
 
     public const REASONS = [
-        'direct' => 'Direct route flown their way',
-        'connection' => 'A connection that passes every rule',
-        'final_flight' => 'On the flight to their destination',
-        'thin_direct' => 'Only a thin direct route (fewer than the direct minimum their way)',
-        'out_of_flights' => 'Out of flights, and nothing flown direct their way',
-        'tier1_no_direct' => 'Tier 1 to Tier 1, holding for a direct flight nobody flies their way',
-        'no_route' => 'Nothing flown their way, and no stop passes the rules',
-        'no_flight' => 'Boarded on a flight that no longer exists',
+        'direct' => 'Can fly straight there',
+        'connection' => 'Can get there with one stop',
+        'final_flight' => 'On board the flight to their destination',
+        'thin_direct' => 'Straight route, but rarely flown',
+        'out_of_flights' => 'Used their flights, none straight on',
+        'tier1_no_direct' => 'Tier 1 to Tier 1, nobody flies it',
+        'no_route' => 'No way to get there',
+        'no_flight' => 'Boarded a flight that’s gone',
     ];
+
+    /**
+     * What each reason means, in full, with today's numbers.
+     */
+    public static function explain(string $reason): string
+    {
+        $minDirect = (int) config('passengers.min_direct_flights');
+        $minLeg = (int) config('passengers.min_connection_flights');
+        $hopTier = (int) config('passengers.hop_min_tier');
+        $maxHops = (int) config('passengers.max_hops');
+
+        return match ($reason) {
+            'direct' => "Pilots have flown from where they are straight to their destination at least {$minDirect} times in 8 weeks, so a flight that takes them all the way is likely to turn up. Includes boarded passengers whose flight lands somewhere with a route like that on.",
+            'connection' => "Nothing busy enough flies straight there, but there's a stop that works: both legs flown at least {$minLeg} times their way in 8 weeks, the stop is Tier {$hopTier} or busier, not international, and closer to their destination than they are now.",
+            'final_flight' => 'Boarded on a flight that lands at their destination: their trip ends when it does.',
+            'thin_direct' => 'The only way there is straight, and pilots have flown it only 1 to '.($minDirect - 1).' times their way in 8 weeks, so they may give up waiting before one turns up.',
+            'out_of_flights' => 'Taken '.($maxHops - 1)." of their {$maxHops} flights, so only a flight straight to their destination will do, and nobody has flown that way in 8 weeks.",
+            'tier1_no_direct' => 'Both ends are Tier 1, where passengers only fly direct, and nobody has flown it their way in 8 weeks.',
+            'no_route' => 'Nobody has flown straight there their way in 8 weeks, and every stop they could fly to is ruled out (see “Stops from here” below for why).',
+            'no_flight' => 'Marked boarded on a flight session that no longer exists. The hourly stranding check returns them to where they started.',
+            default => '',
+        };
+    }
 
     public const VERDICTS = ['viable', 'at_risk', 'not_viable'];
 

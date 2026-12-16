@@ -66,7 +66,7 @@
                     @foreach ($report['reasons'] as $reason => $n)
                         @php $verdict = in_array($reason, ['direct', 'connection', 'final_flight'], true) ? 'viable' : ($reason === 'thin_direct' ? 'at_risk' : 'not_viable'); @endphp
                         <tr>
-                            <td>{{ \App\Services\ItineraryViability::REASONS[$reason] }}</td>
+                            <td><strong>{{ \App\Services\ItineraryViability::REASONS[$reason] }}</strong><div class="muted reason-detail">{{ \App\Services\ItineraryViability::explain($reason) }}</div></td>
                             <td><span class="pill {{ $verdictPills[$verdict] }}">{{ $verdictLabels[$verdict] }}</span></td>
                             <td class="num">{{ number_format($n) }}</td>
                             <td class="num">{{ round($n / $report['total'] * 100, 1) }}%</td>
@@ -116,7 +116,7 @@
                         @foreach ($report['failing_pairs'] as $pair)
                             <tr>
                                 <td class="mono"><strong>{{ $pair['from'] }} → {{ $pair['destination'] }}</strong></td>
-                                <td><span class="pill {{ $verdictPills[$pair['verdict']] }}">{{ \App\Services\ItineraryViability::REASONS[$pair['reason']] }}</span></td>
+                                <td><span class="pill {{ $verdictPills[$pair['verdict']] }}" title="{{ \App\Services\ItineraryViability::explain($pair['reason']) }}">{{ \App\Services\ItineraryViability::REASONS[$pair['reason']] }}</span></td>
                                 <td class="num">{{ number_format($pair['passengers']) }}@if ($pair['recent'] > 0) <span class="pill warn" title="Generated in the last {{ $report['recent_hours'] }} hours">{{ $pair['recent'] }} new</span>@endif</td>
                                 <td class="num">{{ $pair['direct'] }}</td>
                                 <td class="num">{{ $pair['other_way'] }}</td>
@@ -193,6 +193,7 @@
         .viability-bar span.bad { background: var(--bad); }
         .notice { margin-top: 14px; border-color: #f2c9c4; background: #fdf4f3; line-height: 1.55; }
         .split { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .reason-detail { font-size: 13px; line-height: 1.45; margin-top: 2px; max-width: 70ch; }
         .rules { margin: 0; padding-left: 18px; line-height: 1.7; }
         @media (max-width: 800px) { .split { grid-template-columns: 1fr; } }
     </style>

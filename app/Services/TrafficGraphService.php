@@ -96,13 +96,13 @@ class TrafficGraphService
     // be routed to.
     private const UNKNOWN_AERODROME_ICAO = 'ZZZZ';
 
-    private const EDGE_CACHE_KEY = 'traffic-graph:edge-weights:v4';
+    private const EDGE_CACHE_KEY = 'traffic-graph:edge-weights:v5';
 
-    private const MATRIX_CACHE_KEY = 'traffic-graph:widest-path:v4';
+    private const MATRIX_CACHE_KEY = 'traffic-graph:widest-path:v5';
 
-    private const HOP_MATRIX_CACHE_KEY = 'traffic-graph:widest-path-by-hop:v4';
+    private const HOP_MATRIX_CACHE_KEY = 'traffic-graph:widest-path-by-hop:v5';
 
-    private const HOP_ELIGIBLE_CACHE_KEY = 'traffic-graph:hop-eligible-icaos:v4';
+    private const HOP_ELIGIBLE_CACHE_KEY = 'traffic-graph:hop-eligible-icaos:v5';
 
     /** @var array<string, array<string, int>>|null */
     private ?array $edgeWeights = null;
@@ -118,6 +118,12 @@ class TrafficGraphService
 
     /** @var array<string, array<string, array<string, int>>> onwardConnectionMatrix results, by excluded airport and hops */
     private array $onward = [];
+
+    /** @var array<string, array{0: float, 1: float}>|null Airport coordinates, for the closer-to-destination rule */
+    private ?array $coords = null;
+
+    /** @var array<string, float> Great-circle distances already worked out, keyed "A|B" */
+    private array $distances = [];
 
     /**
      * Flights actually flown each way over the trailing window: A->B counts only flights that went from A to B. A
@@ -284,6 +290,8 @@ class TrafficGraphService
     {
         $this->edgeWeights = $this->computeEdgeWeights();
         $this->onward = [];
+        $this->coords = null;
+        $this->distances = [];
         $this->hopEligibleIcaos = $this->computeHopEligibleIcaos();
         $this->matrix = $this->computeWidestPathMatrix($this->edgeWeights);
         $this->matrixByHop = $this->computeWidestPathMatrixByHopCount($this->edgeWeights);
@@ -311,8 +319,11 @@ class TrafficGraphService
      */
     private function computeHopEligibleIcaos(): array
     {
+        // Never an international airport, whatever tier it has been given: boarding never connects there
+        // (PassengerBoardingEngine::assessConnections)
         return Airport::whereNotNull('tier')
             ->where('tier', '<=', config('passengers.hop_min_tier'))
+            ->whereNotIn('icao', InternationalDestination::select('icao'))
             ->pluck('icao')
             ->flip()
             ->all();
@@ -539,6 +550,12 @@ class TrafficGraphService
                         continue;
                     }
 
+                    // A stop must be closer to where they're going than where they are, as boarding requires
+                    // (PassengerBoardingEngine::decideGroup) - otherwise the route exists here but is never flown
+                    if ($this->isFarther($mid, $i, $j)) {
+                        continue;
+                    }
+
                     $candidate = min($viaMid, $midToJ);
 
                     if ($candidate > ($next[$i][$j] ?? 0)) {
@@ -549,5 +566,34 @@ class TrafficGraphService
         }
 
         return $next;
+    }
+
+    /** Whether $stop is no closer to $to than $from is. Unknown coordinates aren't evidence of being farther. */
+    private function isFarther(string $stop, string $from, string $to): bool
+    {
+        $stopDistance = $this->distanceNm($stop, $to);
+        $fromDistance = $this->distanceNm($from, $to);
+
+        return $stopDistance !== null && $fromDistance !== null && $stopDistance >= $fromDistance;
+    }
+
+    private function distanceNm(string $a, string $b): ?float
+    {
+        $key = "{$a}|{$b}";
+
+        if (array_key_exists($key, $this->distances)) {
+            return $this->distances[$key];
+        }
+
+        $this->coords ??= Airport::whereNotNull('lat')->whereNotNull('lon')->get(['icao', 'lat', 'lon'])
+            ->mapWithKeys(fn (Airport $airport) => [$airport->icao => [(float) $airport->lat, (float) $airport->lon]])
+            ->all();
+
+        $from = $this->coords[$a] ?? null;
+        $to = $this->coords[$b] ?? null;
+
+        return $this->distances[$key] = $from === null || $to === null
+            ? null
+            : GreatCircle::distanceNm($from[0], $from[1], $to[0], $to[1]);
     }
 }

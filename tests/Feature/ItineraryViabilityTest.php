@@ -4,9 +4,11 @@ namespace Tests\Feature;
 
 use App\Models\Airport;
 use App\Models\FlightSession;
+use App\Models\InternationalDestination;
 use App\Models\Passenger;
 use App\Models\User;
 use App\Services\ItineraryViability;
+use App\Services\TrafficGraphService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -97,6 +99,32 @@ class ItineraryViabilityTest extends TestCase
         $this->assertSame(['viable' => 1, 'at_risk' => 0, 'not_viable' => 1], $report['verdicts']);
         $this->assertSame(['direct' => 1, 'out_of_flights' => 1], $report['reasons']);
         $this->assertSame('YSSY', $report['failing_pairs'][0]['from']);
+    }
+
+    public function test_the_generator_only_routes_through_stops_boarding_would_use(): void
+    {
+        // YMML -> YSSY -> YBAS: both legs busy, but Sydney is farther from Alice Springs than Melbourne, so never boarded
+        $this->flights('YSSY', 'YBAS', 20);
+        // YPPH -> WADD -> YPDN: Bali is closer to Darwin, but it's international, so never a stop
+        Airport::create(['icao' => 'WADD', 'name' => 'WADD', 'lat' => -8.748, 'lon' => 115.167, 'is_vatpac' => false, 'tier' => 2]);
+        Airport::whereIn('icao', ['YPPH', 'YPDN'])->update(['is_international_gateway' => true]);
+        InternationalDestination::create(['icao' => 'WADD']);
+        $this->flights('YPPH', 'WADD', 20);
+        $this->flights('WADD', 'YPDN', 20);
+
+        $graph = app(TrafficGraphService::class);
+        $graph->refresh();
+        $reachable = fn (string $from) => array_merge(...array_map('array_keys', $graph->reachableDestinationsByHopCount($from)));
+
+        $this->assertNotContains('YBAS', $reachable('YMML'));
+        $this->assertSame(0, $graph->widestPath('YMML', 'YBAS'));
+        $this->assertContains('YBAS', $reachable('YPPH')); // via Darwin, which is closer
+        $this->assertSame(20, $graph->widestPath('YPPH', 'YPDN')); // the direct flights, not via Bali
+        $this->assertFalse($graph->isHopEligible('WADD'));
+
+        // The report can't route it, and the generator wouldn't make it either
+        $this->passenger('YMML', 'YBAS');
+        $this->assertSame(1, app(ItineraryViability::class)->report()['generator_disagrees']);
     }
 
     public function test_the_report_page_is_behind_the_console_attribute(): void
