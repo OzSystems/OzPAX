@@ -500,3 +500,55 @@ tr.bar-tr {
 tr.bar-tr td:first-child {
     padding-left: 4px;
 }
+
+/* The live map's summary: tracked flights, then passenger itineraries and where they are */
+.summary {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 4px;
+}
+
+.summary-block {
+    background: rgba(56, 189, 248, 0.06);
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+
+.summary-value {
+    color: var(--ink);
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+    margin-right: 8px;
+}
+
+.summary-label {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.summary-sub {
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 2px;
+}
+
+.stack {
+    display: flex;
+    gap: 2px;
+    height: 6px;
+    margin: 8px 0 6px;
+    border-radius: 3px;
+    overflow: hidden;
+    background: rgba(148, 197, 255, 0.1);
+}
+
+.stack span {
+    display: block;
+    min-width: 3px;
+    height: 100%;
+}
