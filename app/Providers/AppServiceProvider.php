@@ -17,6 +17,13 @@ class AppServiceProvider extends ServiceProvider
     public const LEAD_DEVELOPER_ROLE = 'Lead Developer';
 
     /**
+     * The OzPAX attribute (OzSystems, OzPAX group) that opens the passenger decision console. Held through a role in
+     * OzSystems and checked by Gate::before like any attribute. Not "view console": attribute names are unique across
+     * every site, and that one is OzServer's.
+     */
+    public const CONSOLE_ATTRIBUTE = 'view passenger console';
+
+    /**
      * Register any application services.
      */
     public function register(): void

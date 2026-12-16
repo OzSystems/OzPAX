@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\Auth\AuthController;
+use App\Http\Controllers\ConsoleController;
 use App\Http\Controllers\MapController;
 use App\Http\Controllers\StatsController;
 use App\Jobs\GeneratePassengerItineraries;
@@ -9,6 +10,7 @@ use App\Jobs\RecordVatsimFlights;
 use App\Models\Flight;
 use App\Models\FlightSession;
 use App\Models\Passenger;
+use App\Providers\AppServiceProvider;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -55,6 +57,14 @@ Route::middleware(['auth', 'can:lead-developer', 'throttle:10,1,admin'])->prefix
     Route::post('/itineraries/clear', [AdminController::class, 'clearItineraries'])->name('itineraries.clear');
     Route::post('/itineraries/generate', [AdminController::class, 'generateItineraries'])->name('itineraries.generate');
     Route::post('/airports/reclassify', [AdminController::class, 'reclassifyAirports'])->name('airports.reclassify');
+});
+
+// The passenger decision console: why each passenger did or didn't board each flight. Anyone holding the OzPAX
+// attribute in OzSystems (AppServiceProvider::CONSOLE_ATTRIBUTE).
+Route::middleware(['auth', 'can:'.AppServiceProvider::CONSOLE_ATTRIBUTE, 'throttle:120,1,console'])->prefix('console')->name('console.')->group(function () {
+    Route::get('/', [ConsoleController::class, 'index'])->name('index');
+    Route::get('/passengers/{passenger}', [ConsoleController::class, 'passenger'])->name('passenger');
+    Route::get('/decisions/{decision}', [ConsoleController::class, 'decision'])->name('decision');
 });
 
 // Signing in - through OzSystems, as on OzServer

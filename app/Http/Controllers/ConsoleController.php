@@ -1,0 +1,262 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Airport;
+use App\Models\BoardingDecision;
+use App\Models\Passenger;
+use App\Models\PassengerEvent;
+use App\Models\PassengerFlightHistory;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\View\View;
+
+/**
+ * The passenger decision console: why passengers did or didn't board each flight (BoardingDecision), and what
+ * happened to them along the way (PassengerEvent, passenger_flight_history). Behind the OzPAX attribute
+ * AppServiceProvider::CONSOLE_ATTRIBUTE.
+ */
+class ConsoleController extends Controller
+{
+    /** Boarding decisions listed per waiting spell before the rest are left off. */
+    private const DECISIONS_PER_SPELL = 400;
+
+    public function index(Request $request): View
+    {
+        $search = trim((string) $request->query('q', ''));
+        $airport = strtoupper(trim((string) $request->query('airport', '')));
+        $callsign = strtoupper(trim((string) $request->query('callsign', '')));
+
+        $passengers = new Collection;
+
+        if ($search !== '') {
+            $passengers = Passenger::with('name')
+                ->when(
+                    ctype_digit($search),
+                    fn ($q) => $q->where('id', (int) $search),
+                    fn ($q) => $q->whereHas('name', fn ($n) => $n->where('full_name', 'like', '%'.addcslashes($search, '%_\\').'%'))
+                )
+                ->latest('id')
+                ->limit(50)
+                ->get();
+        }
+
+        $decisions = BoardingDecision::query()
+            ->when($airport !== '', fn ($q) => $q->where(fn ($w) => $w->where('dep', $airport)->orWhere('arr', $airport)))
+            ->when($callsign !== '', fn ($q) => $q->where('callsign', $callsign))
+            ->orderByDesc('decided_at')
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get(['id', 'callsign', 'cid', 'dep', 'arr', 'aircraft_icao', 'seats', 'waiting', 'wanted_terminus', 'wanted_connection', 'boarded', 'decided_at']);
+
+        return view('console.index', compact('search', 'airport', 'callsign', 'passengers', 'decisions'));
+    }
+
+    public function decision(BoardingDecision $decision): View
+    {
+        $groups = collect($decision->groups)->sortByDesc('count')->values();
+        $callsigns = collect($decision->candidates)->pluck('callsign', 'session_id');
+
+        $boarded = Passenger::with('name')
+            ->whereIn('id', PassengerEvent::where('boarding_decision_id', $decision->id)->where('type', PassengerEvent::BOARDED)->limit(1000)->pluck('passenger_id'))
+            ->get(['id', 'name_id', 'destination_icao', 'status']);
+
+        return view('console.decision', compact('decision', 'groups', 'callsigns', 'boarded'));
+    }
+
+    public function passenger(Passenger $passenger): View
+    {
+        $passenger->load('name');
+        $history = PassengerFlightHistory::where('passenger_id', $passenger->id)->orderBy('landed_at')->get();
+        $events = PassengerEvent::where('passenger_id', $passenger->id)->orderBy('created_at')->orderBy('id')->get();
+        $origin = $history->first()->dep ?? $passenger->origin_icao;
+
+        $timeline = collect([[
+            'at' => $passenger->generated_at,
+            'kind' => 'generated',
+            'text' => "Generated at {$origin}, bound for {$passenger->destination_icao}.",
+        ]]);
+
+        foreach ($history as $leg) {
+            $timeline->push(['at' => $leg->landed_at, 'kind' => 'landed', 'text' => "Landed at {$leg->arr} on {$leg->callsign} ({$leg->dep} → {$leg->arr}".($leg->aircraft_icao ? ", {$leg->aircraft_icao}" : '').').']);
+        }
+
+        foreach ($events as $event) {
+            // Shown by the boarding decision's own line instead, with the reason
+            if ($event->type === PassengerEvent::BOARDED && $event->boarding_decision_id !== null) {
+                continue;
+            }
+
+            $timeline->push(['at' => $event->created_at, 'kind' => $event->type, 'text' => $event->detail, 'decision_id' => $event->boarding_decision_id]);
+        }
+
+        foreach ($this->waitingSpells($passenger, $history, $events, $origin) as $spell) {
+            foreach ($this->decisionsInSpell($passenger, $spell, $events) as $row) {
+                $timeline->push($row);
+            }
+        }
+
+        $timeline = $this->collapseRepeats($timeline->sortBy(fn (array $row) => [$row['at']?->getTimestamp() ?? 0, $this->kindOrder($row['kind'])])->values());
+
+        $icaos = array_values(array_unique([$origin, $passenger->destination_icao, $passenger->current_icao, ...$history->pluck('arr')->all()]));
+        $airportNames = Airport::whereIn('icao', $icaos)->pluck('name', 'icao');
+
+        return view('console.passenger', compact('passenger', 'history', 'origin', 'timeline', 'airportNames'));
+    }
+
+    /**
+     * When and where the passenger was waiting, with how many flights they had taken by then - the only stretches
+     * in which a boarding decision at that airport was about them. A spell starts when they were generated, landed
+     * short of their destination, or were put back on the ground, and ends when they boarded (or, for boardings from
+     * before boarded events were recorded, when their next flight took off), were stranded, or now.
+     *
+     * @return array<int, array{icao: string, from: Carbon, to: Carbon, legs: int}>
+     */
+    private function waitingSpells(Passenger $passenger, Collection $history, Collection $events, string $origin): array
+    {
+        $starts = [['at' => $passenger->generated_at, 'icao' => $origin]];
+        $boardedFrom = $origin;
+
+        foreach ($history as $leg) {
+            if ($leg->arr !== $passenger->destination_icao) {
+                $starts[] = ['at' => $leg->landed_at, 'icao' => $leg->arr];
+            }
+        }
+
+        // Put back down where they boarded: the airport of the spell they boarded in
+        foreach ($events->where('type', PassengerEvent::RETURNED) as $event) {
+            $boardedFrom = $event->icao ?? $this->airportAt($starts, $event->created_at) ?? $origin;
+            $starts[] = ['at' => $event->created_at, 'icao' => $boardedFrom];
+        }
+
+        $ends = $events->whereIn('type', [PassengerEvent::BOARDED, PassengerEvent::STRANDED])->pluck('created_at')
+            ->merge($history->pluck('departed_at')->filter())
+            ->filter()
+            ->sort()
+            ->values();
+
+        usort($starts, fn ($a, $b) => $a['at'] <=> $b['at']);
+        $spells = [];
+
+        foreach ($starts as $start) {
+            if ($start['at'] === null) {
+                continue;
+            }
+
+            $end = $ends->first(fn (Carbon $at) => $at->gte($start['at'])) ?? now();
+            $legs = $history->filter(fn ($leg) => $leg->landed_at !== null && $leg->landed_at->lte($start['at']))->count();
+
+            $spells[] = ['icao' => $start['icao'], 'from' => $start['at'], 'to' => $end, 'legs' => $legs];
+        }
+
+        return $spells;
+    }
+
+    /** @param  array<int, array{at: ?Carbon, icao: string}>  $starts */
+    private function airportAt(array $starts, Carbon $at): ?string
+    {
+        $icao = null;
+
+        foreach ($starts as $start) {
+            if ($start['at'] !== null && $start['at']->lte($at)) {
+                $icao = $start['icao'];
+            }
+        }
+
+        return $icao;
+    }
+
+    /**
+     * Every boarding decision at the spell's airport while they waited, as this passenger's own outcome.
+     *
+     * @param  array{icao: string, from: Carbon, to: Carbon, legs: int}  $spell
+     * @return array<int, array<string, mixed>>
+     */
+    private function decisionsInSpell(Passenger $passenger, array $spell, Collection $events): array
+    {
+        $boardedBy = $events->where('type', PassengerEvent::BOARDED)->pluck('boarding_decision_id')->filter()->flip();
+
+        $decisions = BoardingDecision::where('dep', $spell['icao'])
+            ->whereBetween('decided_at', [$spell['from'], $spell['to']])
+            ->orderByDesc('decided_at')
+            ->limit(self::DECISIONS_PER_SPELL)
+            ->get();
+
+        $rows = [];
+
+        foreach ($decisions as $decision) {
+            $group = $decision->groupFor($passenger->destination_icao, $spell['legs']);
+            $flight = "{$decision->callsign} {$decision->dep} → {$decision->arr}";
+
+            if (isset($boardedBy[$decision->id])) {
+                $kind = 'decision-boarded';
+                $text = "Boarded {$flight}. ".($group['detail'] ?? '');
+            } elseif ($group === null) {
+                $kind = 'decision-none';
+                $text = "{$flight} locked; not in its record of who was waiting.";
+            } elseif ($group['outcome'] === 'this') {
+                $wanted = $group['terminus'] ? $decision->wanted_terminus : $decision->wanted_connection;
+                $kind = 'decision-noseat';
+                $text = "Wanted {$flight} but didn't get a seat ({$wanted} wanted it ".($group['terminus'] ? 'to fly direct' : 'to connect').", {$decision->seats} seats, {$decision->boarded} boarded). {$group['detail']}";
+            } elseif ($group['outcome'] === 'other') {
+                $kind = 'decision-other';
+                $text = "Passed on {$flight}: preferred {$group['pick_callsign']} to {$group['pick_arr']}. {$group['detail']}";
+            } else {
+                $kind = 'decision-none';
+                $text = "Passed on {$flight}. {$group['detail']}";
+            }
+
+            $rows[] = [
+                'at' => $decision->decided_at,
+                'kind' => $kind,
+                'text' => $text,
+                'decision_id' => $decision->id,
+                'repeat_key' => $kind === 'decision-none' ? ($group['reason'] ?? 'missing').'|'.($group['detail'] ?? '') : null,
+                'callsign' => $decision->callsign,
+            ];
+        }
+
+        if ($decisions->count() === self::DECISIONS_PER_SPELL) {
+            $rows[] = ['at' => $spell['from'], 'kind' => 'note', 'text' => 'Only the latest '.self::DECISIONS_PER_SPELL." decisions at {$spell['icao']} in this wait are shown."];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Back-to-back flights passed on for the same reason (e.g. a hub's every departure while holding out for a
+     * direct flight) are shown as one line, so the turning points stand out.
+     */
+    private function collapseRepeats(Collection $timeline): Collection
+    {
+        $out = [];
+
+        foreach ($timeline as $row) {
+            $last = $out === [] ? null : $out[count($out) - 1];
+
+            if (($row['repeat_key'] ?? null) !== null && $last !== null && ($last['repeat_key'] ?? null) === $row['repeat_key']) {
+                $out[count($out) - 1]['repeats'][] = $row;
+
+                continue;
+            }
+
+            $row['repeats'] = [];
+            $out[] = $row;
+        }
+
+        return collect($out);
+    }
+
+    /** Within the same second: generated, landed, put back down, then decisions, then boarded/stranded. */
+    private function kindOrder(string $kind): int
+    {
+        return match ($kind) {
+            'generated' => 0,
+            'landed' => 1,
+            PassengerEvent::RETURNED => 2,
+            PassengerEvent::BOARDED, PassengerEvent::STRANDED => 4,
+            default => 3,
+        };
+    }
+}

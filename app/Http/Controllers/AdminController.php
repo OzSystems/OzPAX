@@ -6,6 +6,7 @@ use App\Jobs\GeneratePassengerItineraries;
 use App\Jobs\ReclassifyVatpacAirports;
 use App\Models\Airport;
 use App\Models\Passenger;
+use App\Models\PassengerEvent;
 use App\Models\PassengerFlightHistory;
 use App\Models\PassengerName;
 use Illuminate\Http\RedirectResponse;
@@ -32,6 +33,7 @@ class AdminController extends Controller
 
             foreach ($delete->pluck('id')->chunk(1000) as $ids) {
                 Passenger::whereIn('id', $ids)->delete();
+                PassengerEvent::whereIn('passenger_id', $ids)->delete();
             }
 
             foreach ($keep->pluck('id')->chunk(1000) as $ids) {

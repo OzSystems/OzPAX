@@ -7,6 +7,8 @@ use App\Jobs\RecordVatsimFlights;
 use App\Jobs\SyncAirports;
 use App\Jobs\TopUpPassengerNamePool;
 use App\Models\Airport;
+use App\Models\BoardingDecision;
+use App\Models\PassengerEvent;
 use App\Models\Flight;
 use App\Services\OzSystems\OzSystemsClient;
 use App\Support\GreatCircle;
@@ -24,6 +26,9 @@ Schedule::job(new TopUpPassengerNamePool)->hourlyAt('18');
 Schedule::job(new CalculateAirportTiers)->hourlyAt('19');
 Schedule::job(new ExpireStrandedPassengers)->hourlyAt('20');
 Schedule::job(new GeneratePassengerItineraries)->hourlyAt('21');
+
+// The passenger decision console's records, kept config('passengers.decision_log_days') days
+Schedule::command('model:prune', ['--model' => [BoardingDecision::class, PassengerEvent::class]])->dailyAt('03:30');
 
 // The copy of OzSystems' accounts (App\Services\OzSystems\Members), as on OzServer. Where nothing runs
 // the scheduler, EnsureOzSystemsSession refreshes it after a page instead, once it is five minutes old.

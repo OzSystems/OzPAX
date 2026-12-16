@@ -16,7 +16,13 @@ return [
     // flights than any planned route ever considered, since each boarding
     // decision only ever looks one hop ahead and has no memory of how many
     // hops already happened.
-    'max_hops' => 3,
+    //
+    // Must match the largest key in hop_distribution below. At 2, a
+    // passenger only ever boards a connection when the stop it lands at
+    // has a real direct flight on to their destination (one flight left) -
+    // never a connection that would need two more after it (e.g. YPPH ->
+    // YBRM -> YPDN -> YBAS).
+    'max_hops' => 2,
 
     // An airport numerically ABOVE this tier (i.e. quieter than it) is
     // never used as an intermediate connecting point in any path - it
@@ -90,17 +96,16 @@ return [
     ],
 
     // Target split of how many flights a newly generated itinerary should
-    // need to complete, keyed by hop count (1 = direct, 2 = one connection,
-    // 3 = two connections - see max_hops above). Applied per
+    // need to complete, keyed by hop count (1 = direct, 2 = one connection)
+    // - keys must run 1..max_hops (see above). Applied per
     // origin before the usual traffic-weighted destination pick happens
     // within whichever bucket gets rolled - if an origin has nothing in a
     // given bucket, that bucket is skipped and the remaining buckets' odds
     // still apply normally (see GeneratePassengerItineraries::pickHopBucket).
     // Most real trips are direct or one-stop, so weight it heavily that way.
     'hop_distribution' => [
-        1 => 0.85,
+        1 => 0.90,
         2 => 0.10,
-        3 => 0.05,
     ],
 
     // Multiplies a candidate destination's traffic-graph weight, keyed by
@@ -131,8 +136,11 @@ return [
     // closely. See GeneratePassengerItineraries::weightDestinationsByTier.
     'destination_score_exponent' => 0.25,
 
-    // Total new passengers the daily generation job attempts to create,
-    // before tier/global headroom and stranding dampening are applied.
+    // Draws per generation run (GeneratePassengerItineraries runs HOURLY -
+    // see routes/console.php - despite the key's name). Each draw picks an
+    // origin by weight; a draw that lands on an airport already at its
+    // tier cap is simply used up, not redrawn elsewhere, so a full hub
+    // never pushes its share of demand onto quiet airports.
     'daily_generation_target' => 4000,
 
     // An itinerary's destination must be at least this far (nm, great-
@@ -192,9 +200,15 @@ return [
     // RecordVatsimFlights::AIRBORNE_GROUNDSPEED_KT (80).
     'taxi_groundspeed_kt' => 5,
 
+    // Days the passenger decision console (boarding_decisions and
+    // passenger_events) keeps its records - see App\Models\BoardingDecision.
+    'decision_log_days' => 30,
+
     'name_pool' => [
-        // Target total pool size (in_use + available combined).
-        'target' => 15000,
+        // Target total pool size (in_use + available combined). Kept above
+        // global_cap: every active passenger holds a name, so a smaller pool
+        // leaves the rest showing as "Passenger #id".
+        'target' => 65000,
         // Trigger a top-up once available (in_use = false) names drop
         // below this count.
         'low_water_mark' => 500,

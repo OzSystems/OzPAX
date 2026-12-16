@@ -11,6 +11,8 @@ const LIVE_MOST_TRAVELLED_URL = '/flights/live/most-travelled';
 const passengerDetailUrl = (id) => `/flights/live/passengers/${id}`;
 const POLL_MS = 20_000; // VATSIM datafeed is cached server-side for 15s
 const TRAVELLED_PANEL_MINIMIZED_KEY = 'ozpax-travelled-panel-minimized';
+const LAYER_SETTINGS_KEY = 'ozpax-live-layers';
+const LAYERS_OPEN_KEY = 'ozpax-live-layers-open';
 
 // Between polls each aircraft is moved on along its heading at its
 // groundspeed, so the map is alive rather than jumping every 20 seconds.
@@ -24,7 +26,7 @@ const map = createMap('map');
 let flightsData = emptyCollection(); // airborne only - what's actually drawn as map icons
 let groundFlights = []; // on-the-ground sessions, surfaced only via airport popups
 let airportsData = emptyCollection();
-let selection = null; // { type: 'airport', icao } | { type: 'aircraft', callsign }
+let selection = null; // { type: 'airport', icao } | { type: 'aircraft', callsign } | { type: 'passenger', detail }
 let polledAt = performance.now();
 let polledFlights = []; // the last poll's airborne features, the glide's starting points
 
@@ -40,6 +42,9 @@ let polledFlights = []; // the last poll's airborne features, the glide's starti
 const TRACKED_LOADED_COLOR = '#7dd3fc';
 const TRACKED_EMPTY_COLOR = '#3b82f6';
 const UNTRACKED_COLOR = '#64748b';
+
+// The selected passenger's trip: amber, the colour of every "passengers" badge.
+const PASSENGER_ROUTE_COLOR = '#fbbf24';
 
 // Names come from an outside source (randomuser.me): never put them into the page as markup.
 function esc(value) {
@@ -167,6 +172,11 @@ function updateLinks() {
         return;
     }
 
+    if (selection.type === 'passenger') {
+        map.getSource('passenger-route')?.setData(buildPassengerRoute(selection.detail));
+        return;
+    }
+
     const flight = flightsData.features.find((f) => f.properties.callsign === selection.callsign);
     if (flight) map.getSource('airport-links')?.setData(buildAircraftLinks(flight));
 }
@@ -178,6 +188,10 @@ function setAirportEmphasis(opacity, strokeWidth, glowOpacity) {
 }
 
 function applySelection() {
+    if (selection?.type !== 'passenger') {
+        map.getSource('passenger-route')?.setData(emptyCollection());
+    }
+
     if (!selection) {
         map.getSource('airport-links')?.setData(emptyCollection());
         setLinksVisible(false);
@@ -197,6 +211,21 @@ function applySelection() {
             'case', ['in', ['get', 'callsign'], ['literal', callsigns]], 1, 0.2,
         ]);
         setAirportEmphasis(['case', isIt, 0.95, 0.25], ['case', isIt, 3, 1], ['case', isIt, 0.35, 0.04]);
+        return;
+    }
+
+    if (selection.type === 'passenger') {
+        const { detail } = selection;
+        const onRoute = ['in', ['get', 'icao'], ['literal', passengerRouteIcaos(detail)]];
+        const callsign = detail.flight?.callsign ?? null;
+
+        map.getSource('airport-links')?.setData(emptyCollection());
+        setLinksVisible(false);
+        map.getSource('passenger-route')?.setData(buildPassengerRoute(detail));
+        map.setPaintProperty('live-flights-symbols', 'icon-opacity', callsign
+            ? ['case', ['==', ['get', 'callsign'], callsign], 1, 0.2]
+            : 0.3);
+        setAirportEmphasis(['case', onRoute, 0.95, 0.25], ['case', onRoute, 3, 1], ['case', onRoute, 0.35, 0.04]);
         return;
     }
 
@@ -426,6 +455,8 @@ function renderManifestTable() {
     const panel = document.getElementById('passenger-panel');
     if (!panel || !manifestTableState) return;
 
+    if (selection?.type === 'passenger') clearSelection();
+
     panel.innerHTML = manifestTableHtml(manifestTableState);
     panel.hidden = false;
     minimizeTravelledPanel();
@@ -462,8 +493,80 @@ document.addEventListener('click', (e) => {
     renderManifestTable();
 });
 
+const ENDED_STATUSES = ['completed', 'stranded', 'cancelled'];
+
+function passengerCoords(detail, icao) {
+    return (icao && (detail.coords?.[icao] ?? airportCoords(icao))) || null;
+}
+
+// Where the passenger's flight is right now: its gliding map position while
+// airborne, else the position the detail was fetched with.
+function passengerFlightPosition(detail) {
+    const flight = detail.flight;
+    if (!flight) return null;
+
+    const live = flightsData.features.find((f) => f.properties.callsign === flight.callsign);
+
+    return live?.geometry.coordinates ?? (flight.airborne ? flight.position : null);
+}
+
+/**
+ * The passenger's trip on the map: flights already flown (solid), the
+ * flight they're on now (solid behind the aircraft, dashed ahead of it),
+ * and - while the trip is still under way - a dotted line from where that
+ * leaves them on to their destination.
+ */
+function buildPassengerRoute(detail) {
+    const features = [];
+    const add = (a, b, part) => {
+        if (a && b && (a[0] !== b[0] || a[1] !== b[1])) features.push(line(a, b, 'passenger', part));
+    };
+
+    for (const leg of detail.history) {
+        add(passengerCoords(detail, leg.dep), passengerCoords(detail, leg.arr), 'flown');
+    }
+
+    let from = detail.current_icao;
+
+    if (detail.flight) {
+        const depPos = passengerCoords(detail, detail.flight.dep);
+        const arrPos = passengerCoords(detail, detail.flight.arr);
+        const position = passengerFlightPosition(detail);
+
+        if (position) {
+            add(depPos, position, 'flown');
+            add(position, arrPos, 'ahead');
+        } else {
+            add(depPos, arrPos, 'ahead');
+        }
+
+        from = detail.flight.arr;
+    }
+
+    if (!ENDED_STATUSES.includes(detail.status) && from !== detail.destination) {
+        add(passengerCoords(detail, from), passengerCoords(detail, detail.destination), 'onward');
+    }
+
+    return { type: 'FeatureCollection', features };
+}
+
+function passengerRouteIcaos(detail) {
+    return [detail.origin, detail.destination, detail.current_icao, detail.flight?.arr, ...detail.history.map((leg) => leg.arr)].filter(Boolean);
+}
+
+function fitPassengerRoute(detail) {
+    const points = passengerRouteIcaos(detail).map((icao) => passengerCoords(detail, icao)).filter(Boolean);
+    const position = passengerFlightPosition(detail);
+    if (position) points.push(position);
+    if (points.length === 0) return;
+
+    const bounds = points.reduce((b, p) => b.extend(p), new mapboxgl.LngLatBounds(points[0], points[0]));
+    map.fitBounds(bounds, { padding: { top: 110, bottom: 60, left: 300, right: 380 }, maxZoom: 6.5, duration: 1200 });
+}
+
 // A passenger's trip as a line of stops: where they started, each flight
-// taken, and - until they're home - the destination still ahead.
+// taken, the flight they're on now, and - until they're home - the
+// destination still ahead.
 function passengerDetailHtml(d) {
     const stops = [`<li><span class="where">${esc(d.origin)}</span> <span class="panel-muted">started here</span></li>`];
 
@@ -471,16 +574,28 @@ function passengerDetailHtml(d) {
         stops.push(`<li><span class="where">${esc(leg.arr)}</span> <span class="panel-muted">on ${esc(leg.callsign)}${leg.aircraft_icao ? ` · ${esc(leg.aircraft_icao)}` : ''}</span></li>`);
     }
 
-    if (d.status !== 'completed') {
+    if (d.flight) {
+        const state = d.flight.airborne ? 'flying now' : 'boarded, on the ground';
+        stops.push(`<li class="current"><span class="where">${esc(d.flight.arr)}</span> <span class="panel-muted">on ${esc(d.flight.callsign)}${d.flight.aircraft_icao ? ` · ${esc(d.flight.aircraft_icao)}` : ''} · ${state}</span></li>`);
+    }
+
+    if (!ENDED_STATUSES.includes(d.status) && d.flight?.arr !== d.destination) {
         stops.push(`<li class="ahead"><span class="where">${esc(d.destination)}</span> <span class="panel-muted">still to go</span></li>`);
     }
 
-    const status = d.status === 'waiting' ? `Waiting at ${esc(d.current_icao)}` : d.status === 'boarded' ? 'In the air' : esc(d.status);
+    const status = d.status === 'waiting'
+        ? `Waiting at ${esc(d.current_icao)}`
+        : d.status === 'boarded' ? (d.flight?.airborne ? 'In the air' : `Boarded at ${esc(d.current_icao)}`) : esc(d.status);
+    const flown = d.history.length;
+    const consoleSection = d.console_url
+        ? panelSection('Console', `<a class="manifest-link" href="${esc(d.console_url)}">Why they boarded what they did &#9656;</a>`)
+        : '';
 
     return closeButtonHtml()
         + `<div class="panel-header"><strong>${esc(d.name)}</strong><br><span class="panel-muted">${esc(d.origin)} → ${esc(d.destination)}</span></div>`
         + `<span class="status-pill ${esc(d.status)}">${status}</span>`
-        + panelSection(`Journey · ${d.history.length} ${d.history.length === 1 ? 'flight' : 'flights'}`, `<ul class="journey">${stops.join('')}</ul>`);
+        + panelSection(`Journey · ${flown} ${flown === 1 ? 'flight' : 'flights'} flown`, `<ul class="journey">${stops.join('')}</ul>`)
+        + consoleSection;
 }
 
 function selectPassenger(id) {
@@ -492,7 +607,13 @@ function selectPassenger(id) {
         panel.innerHTML = passengerDetailHtml(detail);
         panel.hidden = false;
         minimizeTravelledPanel();
-        bindPanelClose(panel);
+        bindPanelClose(panel, () => {
+            if (selection?.type === 'passenger') clearSelection();
+        });
+
+        selection = { type: 'passenger', detail };
+        applySelection();
+        fitPassengerRoute(detail);
     });
 }
 
@@ -506,7 +627,7 @@ document.addEventListener('click', (e) => {
 // --- Side panels ---
 
 function renderStats() {
-    const stats = document.getElementById('stats');
+    const stats = document.getElementById('stats-body');
     if (!stats) return;
 
     const airborne = flightsData.features.length;
@@ -636,8 +757,177 @@ function initTravelledPanelToggle() {
     });
 }
 
+// --- What's shown on the map, chosen by the viewer ---
+
+// Saved per browser only - purely a display preference, never sent anywhere.
+const DEFAULT_LAYER_SETTINGS = {
+    airports: true,
+    tiers: [1, 2, 3, 4, 5],
+    tierColours: true,
+    airportLabels: true,
+    waitingBadges: true,
+    aircraft: true,
+    untracked: true,
+    aircraftBadges: true,
+    callsigns: true,
+    fir: true,
+    stats: true,
+};
+
+const LAYER_TOGGLES = [
+    ['Airports', [
+        ['airports', 'Airports'],
+        ['tierColours', 'Colour by tier'],
+        ['airportLabels', 'Airport codes'],
+        ['waitingBadges', 'Passengers waiting'],
+    ]],
+    ['Aircraft', [
+        ['aircraft', 'Aircraft'],
+        ['untracked', 'Aircraft not tracked'],
+        ['aircraftBadges', 'Passengers on board'],
+        ['callsigns', 'Callsigns'],
+    ]],
+    ['Other', [
+        ['fir', 'FIR boundaries'],
+        ['stats', 'Live stats'],
+    ]],
+];
+
+const NEUTRAL_AIRPORT_COLOR = '#94a3b8';
+
+function loadLayerSettings() {
+    try {
+        const stored = JSON.parse(localStorage.getItem(LAYER_SETTINGS_KEY) ?? 'null');
+        if (!stored || typeof stored !== 'object') return { ...DEFAULT_LAYER_SETTINGS };
+
+        const merged = { ...DEFAULT_LAYER_SETTINGS, ...stored };
+        if (!Array.isArray(merged.tiers)) merged.tiers = DEFAULT_LAYER_SETTINGS.tiers;
+
+        return merged;
+    } catch {
+        return { ...DEFAULT_LAYER_SETTINGS };
+    }
+}
+
+let layerSettings = loadLayerSettings();
+
+function saveLayerSettings() {
+    try {
+        localStorage.setItem(LAYER_SETTINGS_KEY, JSON.stringify(layerSettings));
+    } catch {
+        // Fine to just not persist it.
+    }
+}
+
+function setVisible(layerId, visible) {
+    if (map.getLayer(layerId)) map.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');
+}
+
+function setFilter(layerId, filter) {
+    if (map.getLayer(layerId)) map.setFilter(layerId, filter);
+}
+
+function applyLayerSettings() {
+    const s = layerSettings;
+    const tierFilter = ['in', ['coalesce', ['get', 'tier'], 5], ['literal', s.tiers]];
+    const trackedOnly = s.untracked ? null : ['==', ['get', 'connected_on_ground'], true];
+    const withTracked = (filter) => (trackedOnly ? ['all', filter, trackedOnly] : filter);
+
+    for (const id of ['airports-glow', 'airports-circles']) {
+        setVisible(id, s.airports);
+        setFilter(id, tierFilter);
+        if (map.getLayer(id)) map.setPaintProperty(id, 'circle-color', s.tierColours ? TIER_COLORS : NEUTRAL_AIRPORT_COLOR);
+    }
+
+    setVisible('airports-labels', s.airportLabels);
+    setFilter('airports-labels', tierFilter);
+    setVisible('airports-passenger-badge', s.waitingBadges);
+    setFilter('airports-passenger-badge', ['all', ['>', ['get', 'passengers_total'], 0], tierFilter]);
+
+    setVisible('live-flights-symbols', s.aircraft);
+    setFilter('live-flights-symbols', trackedOnly);
+    setVisible('live-flights-labels', s.aircraft && s.callsigns);
+    setFilter('live-flights-labels', trackedOnly);
+    setVisible('live-flights-passenger-badge', s.aircraft && s.aircraftBadges);
+    setFilter('live-flights-passenger-badge', withTracked(['>', ['get', 'manifest_count'], 0]));
+
+    setVisible('fir-boundaries-lines', s.fir);
+
+    const statsBody = document.getElementById('stats-body');
+    if (statsBody) statsBody.hidden = !s.stats;
+}
+
+// The change listener is bound once here, not in renderLayersSection, which
+// runs again on "Show everything".
+function initLayersSection() {
+    const section = document.getElementById('layers-section');
+    if (!section) return;
+
+    section.addEventListener('change', (e) => {
+        const input = e.target;
+        if (input.dataset.layer) {
+            layerSettings[input.dataset.layer] = input.checked;
+        } else if (input.dataset.tier) {
+            const tier = Number(input.dataset.tier);
+            layerSettings.tiers = input.checked
+                ? [...new Set([...layerSettings.tiers, tier])].sort()
+                : layerSettings.tiers.filter((t) => t !== tier);
+        } else {
+            return;
+        }
+
+        saveLayerSettings();
+        applyLayerSettings();
+    });
+
+    renderLayersSection();
+}
+
+function renderLayersSection() {
+    const section = document.getElementById('layers-section');
+    if (!section) return;
+
+    let open = false;
+    try {
+        open = localStorage.getItem(LAYERS_OPEN_KEY) === '1';
+    } catch {
+        // Closed by default.
+    }
+
+    const check = (key, label) => `<label class="layer-toggle"><input type="checkbox" data-layer="${key}" ${layerSettings[key] ? 'checked' : ''}> ${label}</label>`;
+    const tiers = [1, 2, 3, 4, 5]
+        .map((tier) => `<label class="layer-toggle tier"><input type="checkbox" data-tier="${tier}" ${layerSettings.tiers.includes(tier) ? 'checked' : ''}> ${legendDot(TIER_COLOR_HEX[tier])}T${tier}</label>`)
+        .join('');
+
+    const groups = LAYER_TOGGLES.map(([heading, toggles]) => `<div class="layer-group"><div class="layer-group-heading">${heading}</div>`
+        + toggles.map(([key, label]) => check(key, label)).join('')
+        + (heading === 'Airports' ? `<div class="layer-tiers" title="Which airport tiers to show">${tiers}</div>` : '')
+        + `</div>`).join('');
+
+    section.innerHTML = `<details class="layers" ${open ? 'open' : ''}><summary class="heading">Map layers</summary>${groups}`
+        + `<a href="#" class="layers-reset">Show everything</a></details>`;
+
+    section.querySelector('details')?.addEventListener('toggle', (e) => {
+        try {
+            localStorage.setItem(LAYERS_OPEN_KEY, e.target.open ? '1' : '0');
+        } catch {
+            // Fine to just not persist it.
+        }
+    });
+
+    section.querySelector('.layers-reset')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        layerSettings = { ...DEFAULT_LAYER_SETTINGS };
+        saveLayerSettings();
+        applyLayerSettings();
+        renderLayersSection();
+    });
+
+}
+
 map.on('load', async () => {
     initTravelledPanelToggle();
+    initLayersSection();
     addFirBoundariesLayer(map);
 
     addAirportsLayer(map, {
@@ -667,6 +957,33 @@ map.on('load', async () => {
         filter: ['==', ['get', 'part'], 'ahead'],
         layout: { visibility: 'none' },
         paint: { 'line-color': linkColor, 'line-width': 1.6, 'line-opacity': 0.8, 'line-dasharray': [2, 2] },
+    }, 'airports-glow');
+
+    // The selected passenger's trip (see buildPassengerRoute): flown solid,
+    // the flight they're on dashed ahead of the aircraft, the rest dotted.
+    map.addSource('passenger-route', { type: 'geojson', data: emptyCollection() });
+    map.addLayer({
+        id: 'passenger-route-flown',
+        type: 'line',
+        source: 'passenger-route',
+        filter: ['==', ['get', 'part'], 'flown'],
+        layout: { 'line-cap': 'round' },
+        paint: { 'line-color': PASSENGER_ROUTE_COLOR, 'line-width': 2.6, 'line-opacity': 0.95 },
+    }, 'airports-glow');
+    map.addLayer({
+        id: 'passenger-route-ahead',
+        type: 'line',
+        source: 'passenger-route',
+        filter: ['==', ['get', 'part'], 'ahead'],
+        paint: { 'line-color': PASSENGER_ROUTE_COLOR, 'line-width': 2.2, 'line-opacity': 0.9, 'line-dasharray': [2, 1.6] },
+    }, 'airports-glow');
+    map.addLayer({
+        id: 'passenger-route-onward',
+        type: 'line',
+        source: 'passenger-route',
+        filter: ['==', ['get', 'part'], 'onward'],
+        layout: { 'line-cap': 'round' },
+        paint: { 'line-color': '#cbd5e1', 'line-width': 1.8, 'line-opacity': 0.75, 'line-dasharray': [0.1, 2.2] },
     }, 'airports-glow');
 
     // Airports with at least one waiting passenger get a small badge above
@@ -811,6 +1128,8 @@ map.on('load', async () => {
         }
     });
 
+    applyLayerSettings();
+
     const refresh = async () => {
         const [flights, airports, passengers, travelled] = await Promise.all([
             fetchJson(LIVE_FLIGHTS_URL),
@@ -834,7 +1153,12 @@ map.on('load', async () => {
         renderMostTravelled();
     };
 
-    refresh();
+    // A passenger linked from the console (live#passenger=123)
+    const linked = /^#passenger=(\d+)$/.exec(window.location.hash);
+
+    refresh().then(() => {
+        if (linked) selectPassenger(linked[1]);
+    });
     setInterval(refresh, POLL_MS);
     setInterval(glide, GLIDE_TICK_MS);
 });

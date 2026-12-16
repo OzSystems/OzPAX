@@ -493,7 +493,7 @@ class RecordVatsimFlights implements ShouldQueue
             // passengers must be put back on the ground here (they're
             // physically back at their origin) before the caller deletes
             // the session, or they'd be stuck 'boarded' forever.
-            $boardingEngine->handleDisconnect($session);
+            $boardingEngine->handleDisconnect($session, "{$session->callsign} landed back at {$dep}, so back on the ground there.");
 
             Log::info("RecordVatsimFlights: skipped {$session->callsign} - departure and arrival are the same airport ({$dep})");
 
@@ -505,7 +505,7 @@ class RecordVatsimFlights implements ShouldQueue
         // than dep). Put anyone on board back down, as for a same-airport flight.
         $speed = $this->averageGroundspeed($dep, $arr, $session->departed_at, $landedAt, $airportRecords);
         if ($speed !== null && $speed > self::MAX_AVERAGE_GROUNDSPEED_KT) {
-            $boardingEngine->handleDisconnect($session);
+            $boardingEngine->handleDisconnect($session, "{$session->callsign} could not have flown {$dep}–{$arr} in that time, so the flight was not counted - back on the ground where they boarded.");
 
             Log::info("RecordVatsimFlights: skipped {$session->callsign} ({$dep} -> {$arr}) - averaged ".round($speed).' kt');
 

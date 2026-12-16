@@ -9,6 +9,7 @@ use App\Models\Airport;
 use App\Models\Flight;
 use App\Models\FlightSession;
 use App\Models\Passenger;
+use App\Providers\AppServiceProvider;
 use App\Services\FirBoundaries;
 use App\Services\VatSysPerformanceDataset;
 use Illuminate\Http\JsonResponse;
@@ -197,12 +198,38 @@ class MapController extends Controller
      */
     public function passengerDetail(Passenger $passenger): JsonResponse
     {
-        $passenger->load(['name', 'history' => fn ($q) => $q->orderBy('landed_at')]);
+        $passenger->load(['name', 'history' => fn ($q) => $q->orderBy('landed_at'), 'boardedSession']);
+
+        $origin = $passenger->history->first()->dep ?? $passenger->origin_icao;
+        $session = $passenger->status === 'boarded' ? $passenger->boardedSession : null;
+
+        // Every airport the route on the map touches, so it can be drawn even where an airport has no live
+        // traffic (the map only has coordinates for airports in its current data).
+        $icaos = array_values(array_unique(array_filter([
+            $origin, $passenger->destination_icao, $passenger->current_icao, $session?->arr,
+            ...$passenger->history->pluck('dep')->all(), ...$passenger->history->pluck('arr')->all(),
+        ])));
+        $coords = Airport::whereIn('icao', $icaos)
+            ->where(fn ($q) => $q->where('lat', '!=', 0)->orWhere('lon', '!=', 0))
+            ->get(['icao', 'lat', 'lon'])
+            ->mapWithKeys(fn (Airport $a) => [$a->icao => [(float) $a->lon, (float) $a->lat]]);
+
+        $user = auth()->user();
 
         return response()->json([
             'id' => $passenger->id,
             'name' => $passenger->name?->full_name ?? "Passenger #{$passenger->id}",
-            'origin' => $passenger->history->first()->dep ?? $passenger->origin_icao,
+            'console_url' => $user?->can(AppServiceProvider::CONSOLE_ATTRIBUTE) ? route('console.passenger', $passenger) : null,
+            'coords' => $coords,
+            'flight' => $session === null ? null : [
+                'callsign' => $session->callsign,
+                'dep' => $passenger->current_icao,
+                'arr' => $session->arr,
+                'aircraft_icao' => $session->aircraft_icao,
+                'airborne' => $session->status === 'airborne',
+                'position' => $session->lat !== null && $session->lon !== null ? [(float) $session->lon, (float) $session->lat] : null,
+            ],
+            'origin' => $origin,
             'destination' => $passenger->destination_icao,
             'current_icao' => $passenger->current_icao,
             'status' => $passenger->status,

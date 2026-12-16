@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\Passenger;
+use App\Models\PassengerEvent;
 use App\Services\PassengerBoardingEngine;
 use App\Services\PassengerNamePool;
 use App\Services\TrafficGraphService;
@@ -73,6 +74,10 @@ class ExpireStrandedPassengers implements ShouldQueue
 
             $passenger->update(['status' => 'stranded']);
             $namePool->release($passenger);
+
+            PassengerEvent::record([$passenger->id], PassengerEvent::STRANDED, $passenger->current_icao, $isTimedOut
+                ? "No flight in ".config('passengers.expiry_days')." days at {$passenger->current_icao}, so stranded."
+                : "No route from {$passenger->current_icao} to {$passenger->destination_icao} any more, so stranded.");
 
             $isTimedOut ? $timedOut++ : $unreachable++;
         }

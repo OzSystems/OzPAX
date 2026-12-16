@@ -181,20 +181,18 @@ class GeneratePassengerItineraries implements ShouldQueue
         $target = config('passengers.daily_generation_target');
 
         $generatedByTier = array_fill(1, 5, 0);
+        $fullByTier = array_fill(1, 5, 0);
         $totalGenerated = 0;
-        $attempts = 0;
-        $maxAttempts = $target * 5;
 
-        // Draw itineraries one at a time - each draw independently samples
-        // an origin from $originWeights, so tier/traffic preference shapes
-        // every single itinerary rather than an up-front pass/fail per
-        // origin. An origin that turns out to have no headroom or no
-        // destination left is dropped from the pool permanently (never
-        // re-added), which bounds the loop by the number of origins even
-        // though a "wasted" draw doesn't count toward $totalGenerated.
-        while ($totalGenerated < $target && $globalHeadroom > 0 && $originWeights !== [] && $attempts < $maxAttempts) {
-            $attempts++;
-
+        // $target is a number of DRAWS, not a number of passengers to reach
+        // at any cost. Each draw independently samples an origin from
+        // $originWeights; a draw that lands on an airport already at its
+        // tier cap is used up, never redrawn. That keeps every airport's
+        // share of new passengers proportional to its own weight. Redrawing
+        // used to remove the full airport and hand its draws to whoever was
+        // left, so once the hubs were full each hourly run's whole target
+        // fell on the quiet airports and filled every Tier 5 to its cap.
+        for ($draw = 0; $draw < $target && $globalHeadroom > 0; $draw++) {
             $originIcao = $this->weightedRandomKey($originWeights);
 
             if ($originIcao === null) {
@@ -202,7 +200,7 @@ class GeneratePassengerItineraries implements ShouldQueue
             }
 
             if (($headroomByIcao[$originIcao] ?? 0) <= 0) {
-                unset($originWeights[$originIcao]);
+                $fullByTier[$eligibleAirports[$originIcao]->tier ?? 5]++;
 
                 continue;
             }
@@ -211,8 +209,6 @@ class GeneratePassengerItineraries implements ShouldQueue
             $destination = $hop !== null ? $this->weightedRandomKey($originDestinations[$originIcao][$hop]) : null;
 
             if ($destination === null) {
-                unset($originWeights[$originIcao]);
-
                 continue;
             }
 
@@ -230,7 +226,7 @@ class GeneratePassengerItineraries implements ShouldQueue
             ]);
 
             $headroomByIcao[$originIcao]--;
-            $generatedByTier[$eligibleAirports[$originIcao]->tier]++;
+            $generatedByTier[$eligibleAirports[$originIcao]->tier ?? 5]++;
             $globalHeadroom--;
             $totalGenerated++;
         }
@@ -240,9 +236,10 @@ class GeneratePassengerItineraries implements ShouldQueue
         }
 
         Log::info(sprintf(
-            'GeneratePassengerItineraries: generated %d passengers (tier breakdown %s), %d origins had no usable destination, global active now %d.',
+            'GeneratePassengerItineraries: generated %d passengers (tier breakdown %s, draws on full airports %s), %d origins had no usable destination, global active now %d.',
             $totalGenerated,
             json_encode($generatedByTier),
+            json_encode($fullByTier),
             $unreachableOrigins,
             Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)->count()
         ));

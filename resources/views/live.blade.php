@@ -144,6 +144,91 @@
                 height: 6px;
             }
 
+            .journey li.current::before {
+                background: var(--amber);
+                box-shadow: 0 0 0 3px rgba(9, 18, 34, 0.9), 0 0 8px rgba(251, 191, 36, 0.7);
+            }
+
+            /* Map layers, at the foot of the stats panel */
+            #stats-body[hidden] + #layers-section .layers {
+                margin-top: 0;
+            }
+
+            details.layers {
+                margin-top: 14px;
+                padding-top: 10px;
+                border-top: 1px solid var(--rule);
+            }
+
+            details.layers summary {
+                cursor: pointer;
+                user-select: none;
+                list-style: none;
+                margin: 0;
+            }
+
+            details.layers summary::-webkit-details-marker {
+                display: none;
+            }
+
+            details.layers summary::after {
+                content: ' \25BE';
+                color: var(--faint);
+            }
+
+            details.layers:not([open]) summary::after {
+                content: ' \25B8';
+            }
+
+            .layer-group {
+                margin-top: 8px;
+            }
+
+            .layer-group-heading {
+                color: var(--faint);
+                font-size: 11px;
+                font-weight: 600;
+                margin-bottom: 2px;
+            }
+
+            .layer-toggle {
+                display: flex;
+                align-items: center;
+                gap: 7px;
+                cursor: pointer;
+                color: var(--muted);
+                font-size: 12.5px;
+                padding: 1px 0;
+            }
+
+            .layer-toggle:hover {
+                color: var(--ink);
+            }
+
+            .layer-toggle input {
+                accent-color: var(--sky);
+                margin: 0;
+            }
+
+            .layer-tiers {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 2px 10px;
+                margin: 2px 0 0 20px;
+            }
+
+            .layer-tiers .layer-toggle {
+                gap: 4px;
+            }
+
+            a.layers-reset {
+                display: inline-block;
+                margin-top: 8px;
+                color: var(--sky);
+                font-size: 12px;
+                text-decoration: none;
+            }
+
             .journey .where {
                 color: var(--ink);
                 font-weight: 600;
@@ -259,7 +344,7 @@
 
         @include('partials.map-nav')
 
-        <div id="stats"></div>
+        <div id="stats"><div id="stats-body"></div><div id="layers-section"></div></div>
         <div id="travelled-panel">
             <div class="panel-header-row" id="travelled-panel-toggle">
                 <div class="heading">Most travelled passengers</div>
