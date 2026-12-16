@@ -183,6 +183,17 @@
                 content: ' \25B8';
             }
 
+            /* More stats, under the itineraries block: the same dropdown, without the rule above it */
+            details.more-stats {
+                margin-top: 12px;
+                padding-top: 0;
+                border-top: 0;
+            }
+
+            details.more-stats .summary-block {
+                margin-top: 8px;
+            }
+
             .layer-group {
                 margin-top: 8px;
             }

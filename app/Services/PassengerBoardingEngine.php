@@ -65,7 +65,12 @@ class PassengerBoardingEngine
             return false;
         }
 
-        $this->handleBoardingLock($session, $reroutedDep, $reroutedArr, $router, $airportRecords);
+        // Only a flight leaving a VATPAC airport (domestic or outbound) has a manifest to decide: passengers start at
+        // VATPAC airports and never connect at an international one, so nobody is ever waiting at one. A flight
+        // leaving one still closes its doors, with nothing decided and nothing recorded for the console.
+        if (! InternationalDestination::where('icao', $reroutedDep)->exists()) {
+            $this->handleBoardingLock($session, $reroutedDep, $reroutedArr, $router, $airportRecords);
+        }
 
         return true;
     }
@@ -301,7 +306,8 @@ class PassengerBoardingEngine
      *    A stop with no coordinates on record is kept: unknown isn't evidence of being farther away.
      * 6. Ranked by the fewest flights still needed after it - a stop with a direct route on (flown at least
      *    min_connection_flights times their way) beats one that needs another stop, even if the trip was generated
-     *    as a two-stop - then by the chance of getting there from where it lands, counting every way on from there
+     *    as a two-stop. Among stops with a direct route on, the likelier direct flight on wins, every way on only
+     *    breaking ties; among the rest, the chance of getting there from where it lands, counting every way on
      *    (TrafficGraphService::waysOn: a direct flight on at any count, and each next stop that passes these rules,
      *    never back through here), ties going to the busier (lower) tier. A stop needs at least one way on with every
      *    leg flown at least min_connection_flights times to count at all. No route on at all means the passenger waits rather than guessing, and
@@ -387,26 +393,35 @@ class PassengerBoardingEngine
         $minConnectionFlights = config('passengers.min_connection_flights');
         $best = [];
         $bestRank = null;
+        $bestChance = 0.0;
 
         foreach ($closer as $candidate) {
             // Flights still needed after this one: 1 if a direct route on clears the minimum, else 2 (or more) via
-            // another stop - fewer flights first, then the likelier, counting every way on from where it lands
+            // another stop. Ranked by TrafficGraphService::stopRank: fewer flights first; with one more, by that
+            // direct flight's chance; with two, by every way on from where it lands.
             $directOnward = (int) ($edges[$candidate['arr']][$destination] ?? 0);
             $needed = $directOnward >= $minConnectionFlights ? 1 : 2;
             $ways = $this->trafficGraph->waysOn($candidate['arr'], $destination, $hopsLeft, $current);
             $chance = $ways['qualifies'] ? $ways['chance'] : 0.0;
+            $directOn = $needed === 1 ? TrafficGraphService::legChance($directOnward) : null;
 
-            $scores[] = ['session_id' => $candidate['session_id'], 'chance' => round($chance * 100, 1), 'flights' => $chance > 0 ? $needed : null];
+            $scores[] = [
+                'session_id' => $candidate['session_id'],
+                'chance' => round($chance * 100, 1),
+                'flights' => $chance > 0 ? $needed : null,
+                'direct_on' => $directOn !== null ? round($directOn * 100, 1) : null,
+            ];
 
             if ($chance <= 0) {
                 continue;
             }
 
-            $rank = [-$needed, round($chance, 4)];
+            $rank = TrafficGraphService::stopRank($needed, (float) $directOn, $chance);
 
             if ($bestRank === null || $rank > $bestRank) {
                 $best = [$candidate];
                 $bestRank = $rank;
+                $bestChance = $chance;
             } elseif ($rank === $bestRank) {
                 $best[] = $candidate;
             }
@@ -420,7 +435,8 @@ class PassengerBoardingEngine
             return $group(null, 'no_onward_route', "None of the stops a flight here lands at has {$onwardText}.", false, $scores);
         }
 
-        [$needed, $bestChance] = [-$bestRank[0], $bestRank[1]];
+        $needed = -$bestRank[0];
+        // Every way on from the stop, for weighing it against waiting for a direct flight
         $bestPercent = round($bestChance * 100);
 
         // Holding out: waiting here for a direct flight is likelier to get them there than this connection
@@ -435,7 +451,9 @@ class PassengerBoardingEngine
         usort($best, fn (array $a, array $b) => ($a['tier'] ?? 5) <=> ($b['tier'] ?? 5));
         $pick = $best[0];
         $tieNote = count($best) > 1 ? ', tied with '.(count($best) - 1).' other(s) and picked for being the busier airport' : '';
-        $then = $needed === 1 ? "a direct flight on to {$destination}" : "a route on to {$destination} via another stop";
+        $then = $needed === 1
+            ? 'a direct flight on to '.$destination.' ('.round($bestRank[1] * 100).'% likely)'
+            : "a route on to {$destination} via another stop";
 
         return $group($pick, 'connection', "Connects via {$pick['arr']} on {$pick['callsign']}, then {$then}: {$bestPercent}% likely to get there, counting every way on from {$pick['arr']}{$tieNote}.", false, $scores);
     }

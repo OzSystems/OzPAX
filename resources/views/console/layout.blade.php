@@ -53,7 +53,7 @@
 
             form.search { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
             form.search label { display: grid; gap: 2px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
-            input[type=text] { font: inherit; padding: 7px 10px; border: 1px solid var(--rule); border-radius: 8px; min-width: 150px; background: #fff; color: var(--ink); }
+            input[type=text], form.search select { font: inherit; padding: 7px 10px; border: 1px solid var(--rule); border-radius: 8px; min-width: 150px; background: #fff; color: var(--ink); }
             button { font: 600 14px var(--sans); padding: 8px 14px; border-radius: 8px; border: 0; background: var(--ink); color: #fff; cursor: pointer; }
             button:hover { background: var(--accent); }
 

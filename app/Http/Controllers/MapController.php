@@ -14,14 +14,17 @@ use App\Services\FirBoundaries;
 use App\Services\PassengerOptions;
 use App\Services\VatSysPerformanceDataset;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class MapController extends Controller
 {
+    /** How far back the live map's "More stats" counts generated itineraries. */
+    private const ITINERARY_STATS_HOURS = 24;
+
     public function live()
     {
         return view('live');
@@ -126,6 +129,31 @@ class MapController extends Controller
         $paxIcaos = Passenger::where('status', 'waiting')->distinct()->pluck('current_icao');
 
         return $this->airportFeatureCollection($depCounts, $arrCounts, $paxIcaos);
+    }
+
+    /**
+     * The live map's "More stats": every itinerary generated in the last ITINERARY_STATS_HOURS, by where it is now -
+     * reached its destination, at a stop part way (waiting, with a flight already taken), on a flight (boarded),
+     * still waiting to start, stranded or cancelled.
+     */
+    public function liveItineraryStats(): JsonResponse
+    {
+        $since = now()->subHours(self::ITINERARY_STATS_HOURS);
+        $flown = DB::table('passenger_flight_history')->select('passenger_id')->distinct();
+
+        $row = DB::table('passengers as p')
+            ->leftJoinSub($flown, 'h', 'h.passenger_id', '=', 'p.id')
+            ->where('p.generated_at', '>=', $since)
+            ->selectRaw('count(*) as generated')
+            ->selectRaw("sum(case when p.status = 'completed' then 1 else 0 end) as completed")
+            ->selectRaw("sum(case when p.status = 'waiting' and h.passenger_id is not null then 1 else 0 end) as at_stop")
+            ->selectRaw("sum(case when p.status = 'boarded' then 1 else 0 end) as on_flight")
+            ->selectRaw("sum(case when p.status = 'waiting' and h.passenger_id is null then 1 else 0 end) as not_started")
+            ->selectRaw("sum(case when p.status = 'stranded' then 1 else 0 end) as stranded")
+            ->selectRaw("sum(case when p.status = 'cancelled' then 1 else 0 end) as cancelled")
+            ->first();
+
+        return response()->json(['hours' => self::ITINERARY_STATS_HOURS] + array_map('intval', (array) $row));
     }
 
     /**

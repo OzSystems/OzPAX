@@ -34,6 +34,8 @@ class ThreeFlightTripsTest extends TestCase
         'YMML' => [-37.669, 144.841, 1],
         'YMAY' => [-36.068, 146.958, 5],
         'YPKA' => [-20.712, 116.773, 3],
+        'YBBN' => [-27.384, 153.117, 1],
+        'YMLT' => [-41.545, 147.214, 3],
     ];
 
     private int $flightSeq = 0;
@@ -213,6 +215,43 @@ class ThreeFlightTripsTest extends TestCase
         $options = app(PassengerOptions::class)->assess('YSSY', 'YBAS', 0);
         $this->assertSame([], $options['vias']);
         $this->assertSame(['no_onward_route' => 1], $options['ruled_out']);
+    }
+
+    public function test_with_one_more_flight_the_likelier_direct_flight_on_wins(): void
+    {
+        // Brisbane to Launceston. Via Sydney: its own direct flight on is thin (12, about 78%), but on via Melbourne
+        // makes it nearly certain counting every way on. Via Melbourne: a busy direct flight on (60, about 99.9%).
+        $this->flights('YBBN', 'YSSY', 224);
+        $this->flights('YSSY', 'YMLT', 12);
+        $this->flights('YSSY', 'YMML', 681);
+        $this->flights('YBBN', 'YMML', 60);
+        $this->flights('YMML', 'YMLT', 60);
+        $this->graph();
+
+        $vias = app(PassengerOptions::class)->assess('YBBN', 'YMLT', 0)['vias'];
+        $this->assertSame(['YMML', 'YSSY'], array_column($vias, 'icao'));
+        $this->assertSame([1, 2], array_column($vias, 'choice'));
+        // Sydney is the likelier counting every way on - but that's only for breaking ties here
+        $this->assertGreaterThan($vias[0]['onward_chance'], $vias[1]['onward_chance']);
+        $this->assertSame(77.7, $vias[1]['direct_on_chance']);
+
+        // Boarding agrees: with flights to both on the ground, the passenger waits for Melbourne's
+        $passenger = $this->waitingPassenger('YBBN', 'YMLT');
+        $this->onGround('YBBN', 'YMML');
+        $this->lockBoarding('YBBN', 'YSSY');
+
+        $this->assertSame('waiting', $passenger->fresh()->status);
+        $group = BoardingDecision::latest('id')->first()->groupFor('YMLT', 0);
+        $this->assertSame('YMML', $group['pick_arr']);
+        $this->assertStringContainsString('a direct flight on to YMLT (100% likely)', $group['detail']);
+
+        // And the console's passenger page lists the order
+        $this->actingAs(User::fromAccount([
+            'cid' => 1234567, 'active' => true, 'roles' => ['Member'], 'attributes' => ['view passenger console'],
+            'name' => ['first' => 'Test', 'short' => 'Test M', 'full' => 'Test M 1234567'],
+        ]))->get("/console/passengers/{$passenger->id}")->assertOk()
+            ->assertSee('Where they’d fly next')
+            ->assertSeeInOrder(['YMML', '99.9%', 'YSSY', '77.7%']);
     }
 
     private function graph(): TrafficGraphService

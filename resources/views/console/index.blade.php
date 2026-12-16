@@ -62,8 +62,16 @@
             <label>Callsign
                 <input type="text" name="callsign" value="{{ $callsign }}" placeholder="QFA123" maxlength="12">
             </label>
+            <label>Boarding locks
+                <select name="kind">
+                    <option value="">All</option>
+                    @foreach (\App\Http\Controllers\ConsoleController::LOCK_KINDS as $value => $label)
+                        <option value="{{ $value }}" @selected($kind === $value)>{{ $label }}</option>
+                    @endforeach
+                </select>
+            </label>
             <button type="submit">Search</button>
-            @if ($search !== '' || $airport !== '' || $callsign !== '')
+            @if ($search !== '' || $airport !== '' || $callsign !== '' || $kind !== '')
                 <a href="{{ route('console.index') }}">Clear</a>
             @endif
         </form>
@@ -94,7 +102,8 @@
         @endif
     @endif
 
-    <h2>Latest boarding locks{{ $airport !== '' ? " at or to {$airport}" : '' }}{{ $callsign !== '' ? " for {$callsign}" : '' }}</h2>
+    <h2>Latest boarding locks{{ $kind !== '' ? ' · '.strtolower(\App\Http\Controllers\ConsoleController::LOCK_KINDS[$kind]) : '' }}{{ $airport !== '' ? " at or to {$airport}" : '' }}{{ $callsign !== '' ? " for {$callsign}" : '' }}</h2>
+    <p class="muted">Only flights leaving a VATPAC airport (domestic or outbound) decide who boards - nobody waits at an international airport. Inbound and overseas locks are from before that.</p>
     @if ($decisions->isEmpty())
         <div class="card empty">No boarding locks recorded yet.</div>
     @else
@@ -102,7 +111,7 @@
             <table>
                 <thead>
                     <tr>
-                        <th>Locked (UTC)</th><th>Flight</th><th>Route</th><th>Type</th>
+                        <th>Locked (UTC)</th><th>Flight</th><th>Route</th><th></th><th>Type</th>
                         <th class="num">Waiting</th><th class="num">Wanted (direct / connect)</th><th class="num">Boarded / seats</th>
                     </tr>
                 </thead>
@@ -112,6 +121,8 @@
                             <td class="muted">{{ $d->decided_at?->format('j M H:i:s') }}</td>
                             <td><a href="{{ route('console.decision', $d) }}"><strong>{{ $d->callsign }}</strong></a></td>
                             <td class="mono">{{ $d->dep }} → {{ $d->arr }}</td>
+                            @php $k = $kinds[$d->id]; @endphp
+                            <td><span class="pill {{ ['domestic' => '', 'outbound' => 'good', 'inbound' => 'quiet', 'overseas' => 'quiet'][$k] }}" title="{{ ['domestic' => 'VATPAC to VATPAC', 'outbound' => 'VATPAC to an international airport', 'inbound' => 'From an international airport to VATPAC', 'overseas' => 'Between international airports'][$k] }}">{{ ucfirst($k) }}</span></td>
                             <td class="mono">{{ $d->aircraft_icao ?? '?' }}</td>
                             <td class="num">{{ number_format($d->waiting) }}</td>
                             <td class="num">{{ number_format($d->wanted_terminus) }} / {{ number_format($d->wanted_connection) }}</td>

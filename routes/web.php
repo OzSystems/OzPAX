@@ -27,6 +27,7 @@ Route::get('/flights/live/flights', [MapController::class, 'liveFlights'])->name
 Route::get('/flights/live/airports', [MapController::class, 'liveAirports'])->name('live.airports');
 Route::get('/flights/live/passengers', [MapController::class, 'livePassengers'])->name('live.passengers');
 Route::get('/flights/live/most-travelled', [MapController::class, 'liveMostTravelled'])->name('live.most-travelled');
+Route::get('/flights/live/itinerary-stats', [MapController::class, 'liveItineraryStats'])->name('live.itinerary-stats');
 Route::get('/flights/live/passengers/{passenger}', [MapController::class, 'passengerDetail'])->name('live.passengers.show');
 
 Route::get('/flights/fir-boundaries', [MapController::class, 'firBoundaries'])->name('fir-boundaries');

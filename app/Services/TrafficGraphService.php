@@ -254,6 +254,21 @@ class TrafficGraphService
     }
 
     /**
+     * How boarding ranks a stop a flight lands at, best first when compared with <=> (bigger wins): fewest flights
+     * still needed after it; then, for a stop with a direct route on (one more flight), that direct flight's own
+     * chance, with every way on from it only breaking ties; for a stop needing two more, every way on from it.
+     * Shared by PassengerBoardingEngine, PassengerOptions and so the viability report, so all three agree.
+     *
+     * @return array{0: int, 1: float, 2: float}
+     */
+    public static function stopRank(int $flightsAfter, float $directOnChance, float $everyWayChance): array
+    {
+        return $flightsAfter === 1
+            ? [-1, round($directOnChance, 4), round($everyWayChance, 4)]
+            : [-$flightsAfter, round($everyWayChance, 4), 0.0];
+    }
+
+    /**
      * Every way on from $stop to $destination within $flightsLeft more flights, for a passenger who has just flown
      * in from $from - and the chance at least one of them gets them there.
      *

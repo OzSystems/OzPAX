@@ -5,10 +5,12 @@ namespace App\Http\Controllers;
 use App\Http\Middleware\CountPageVisit;
 use App\Models\Airport;
 use App\Models\BoardingDecision;
+use App\Models\InternationalDestination;
 use App\Models\Passenger;
 use App\Models\PassengerEvent;
 use App\Models\PassengerFlightHistory;
 use App\Services\ItineraryViability;
+use App\Services\PassengerOptions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -22,6 +24,37 @@ use Illuminate\View\View;
  */
 class ConsoleController extends Controller
 {
+    /**
+     * A boarding lock by where its flight goes: domestic and outbound leave a VATPAC airport, the rest an
+     * international one (only recorded before those stopped being decided - see PassengerBoardingEngine).
+     */
+    public const LOCK_KINDS = [
+        'domestic' => 'Domestic',
+        'outbound' => 'Outbound',
+        'international' => 'From an international airport',
+    ];
+
+    public static function lockKind(bool $fromInternational, bool $toInternational): string
+    {
+        return match (true) {
+            $fromInternational && $toInternational => 'overseas',
+            $fromInternational => 'inbound',
+            $toInternational => 'outbound',
+            default => 'domestic',
+        };
+    }
+
+    private function whereLockKind($query, string $kind)
+    {
+        $international = InternationalDestination::select('icao');
+
+        return match ($kind) {
+            'domestic' => $query->whereNotIn('dep', $international)->where(fn ($q) => $q->whereNull('arr')->orWhereNotIn('arr', InternationalDestination::select('icao'))),
+            'outbound' => $query->whereNotIn('dep', $international)->whereIn('arr', InternationalDestination::select('icao')),
+            'international' => $query->whereIn('dep', $international),
+        };
+    }
+
     /** Boarding decisions listed per waiting spell before the rest are left off. */
     private const DECISIONS_PER_SPELL = 400;
 
@@ -30,6 +63,7 @@ class ConsoleController extends Controller
         $search = trim((string) $request->query('q', ''));
         $airport = strtoupper(trim((string) $request->query('airport', '')));
         $callsign = strtoupper(trim((string) $request->query('callsign', '')));
+        $kind = array_key_exists($request->query('kind'), self::LOCK_KINDS) ? (string) $request->query('kind') : '';
 
         $passengers = new Collection;
 
@@ -48,12 +82,18 @@ class ConsoleController extends Controller
         $decisions = BoardingDecision::query()
             ->when($airport !== '', fn ($q) => $q->where(fn ($w) => $w->where('dep', $airport)->orWhere('arr', $airport)))
             ->when($callsign !== '', fn ($q) => $q->where('callsign', $callsign))
+            ->when($kind !== '', fn ($q) => $this->whereLockKind($q, $kind))
             ->orderByDesc('decided_at')
             ->orderByDesc('id')
             ->limit(100)
             ->get(['id', 'callsign', 'cid', 'dep', 'arr', 'aircraft_icao', 'seats', 'waiting', 'wanted_terminus', 'wanted_connection', 'boarded', 'decided_at']);
 
-        return view('console.index', compact('search', 'airport', 'callsign', 'passengers', 'decisions'));
+        // Which end of each flight is international, for its badge
+        $international = InternationalDestination::whereIn('icao', $decisions->pluck('dep')->merge($decisions->pluck('arr'))->filter()->unique())
+            ->pluck('icao')->flip();
+        $kinds = $decisions->mapWithKeys(fn (BoardingDecision $d) => [$d->id => self::lockKind(isset($international[$d->dep]), $d->arr !== null && isset($international[$d->arr]))]);
+
+        return view('console.index', compact('search', 'airport', 'callsign', 'kind', 'kinds', 'passengers', 'decisions'));
     }
 
     /**
@@ -144,7 +184,7 @@ class ConsoleController extends Controller
         return view('console.decision', compact('decision', 'groups', 'unaffected', 'unaffectedByReason', 'callsigns', 'boarded', 'passenger', 'passengerGroup'));
     }
 
-    public function passenger(Passenger $passenger): View
+    public function passenger(Passenger $passenger, PassengerOptions $passengerOptions): View
     {
         $passenger->load('name');
         $history = PassengerFlightHistory::where('passenger_id', $passenger->id)->orderBy('landed_at')->get();
@@ -181,7 +221,12 @@ class ConsoleController extends Controller
         $icaos = array_values(array_unique([$origin, $passenger->destination_icao, $passenger->current_icao, ...$history->pluck('arr')->all()]));
         $airportNames = Airport::whereIn('icao', $icaos)->pluck('name', 'icao');
 
-        return view('console.passenger', compact('passenger', 'history', 'origin', 'timeline', 'airportNames'));
+        // Where a waiting passenger would fly next, in boarding's order of choice
+        $options = $passenger->status === 'waiting'
+            ? $passengerOptions->assess($passenger->current_icao, $passenger->destination_icao, $history->count())
+            : null;
+
+        return view('console.passenger', compact('passenger', 'history', 'origin', 'timeline', 'airportNames', 'options'));
     }
 
     /**

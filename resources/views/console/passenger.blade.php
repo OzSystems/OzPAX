@@ -23,6 +23,51 @@
 
     <p><a href="{{ route('live') }}#passenger={{ $passenger->id }}">Show on the live map</a></p>
 
+    @if ($options)
+        <h2>Where they’d fly next</h2>
+        <p class="muted">
+            In boarding’s order of choice, as if a flight to each stop were on the ground at {{ $options['current'] }} at once: a stop with a direct route on ({{ $options['min_connection_flights'] }}+ flights their way) first, the likeliest direct flight on winning; then stops needing two more flights, by every way on from them. A flight straight to {{ $options['destination'] }} beats them all.
+            Waiting for one is {{ $options['direct']['chance'] }}% likely ({{ $options['direct']['flights'] }} flown their way in 8 weeks) - a stop is only taken if it’s likelier.
+        </p>
+        @if ($options['connections_blocked'])
+            <div class="card">{{ $options['connections_blocked'] }}</div>
+        @elseif ($options['vias'] === [])
+            <div class="card empty">No stop on the network gets them closer with a way on to {{ $options['destination'] }}.</div>
+        @else
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                        <tr>
+                            <th class="num">Choice</th><th>Stop</th><th class="num">More flights</th>
+                            <th class="num">Direct on</th><th class="num">Every way on</th><th class="num">From here</th><th>Routes</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($options['vias'] as $via)
+                            <tr>
+                                <td class="num"><strong>{{ $via['choice'] }}</strong></td>
+                                <td class="mono"><strong>{{ $via['icao'] }}</strong> <span class="muted">T{{ $via['tier'] ?? '–' }}</span></td>
+                                <td class="num">{{ $via['flights_after'] }}</td>
+                                <td class="num">{{ $via['direct_on_chance'] !== null ? $via['direct_on_chance'].'%' : '–' }}</td>
+                                <td class="num">{{ $via['onward_chance'] }}%</td>
+                                <td class="num">{{ $via['chance'] }}%</td>
+                                <td class="mono">
+                                    @if ($via['direct_on'])
+                                        <div class="{{ $via['direct_onward'] ? '' : 'muted' }}">→ {{ $options['destination'] }} ({{ $via['first_leg'] }} · {{ $via['direct_on']['flights'] }}) {{ $via['direct_on']['chance'] }}%</div>
+                                    @endif
+                                    @foreach ($via['then'] as $then)
+                                        <div>→ {{ $then['icao'] }} → {{ $options['destination'] }} ({{ $via['first_leg'] }} · {{ $then['leg'] }} · {{ $then['last_leg'] }}) {{ $then['chance'] }}%</div>
+                                    @endforeach
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+            <p class="muted">“Direct on” ranks the stops with one more flight; “every way on” ranks the rest and breaks ties. “From here” includes the flight to the stop. Routes show each way on with flights flown per leg and its chance on its own.</p>
+        @endif
+    @endif
+
     <h2>Timeline</h2>
     <p class="muted">Every boarding lock at the airport while they were waiting there, and their own decision at each. Flights passed on for the same reason in a row are folded into one line. Times are UTC.</p>
 

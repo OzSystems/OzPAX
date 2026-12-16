@@ -186,6 +186,7 @@ class PassengerOptions
             }
 
             $firstChance = TrafficGraphService::legChance((int) $flights);
+            $directOnChance = $needed === 1 ? TrafficGraphService::legChance($secondLeg) : 0.0;
 
             $vias[] = [
                 'icao' => $via,
@@ -194,6 +195,9 @@ class PassengerOptions
                 'second_leg' => $secondLeg,
                 'flights_after' => $needed,
                 'direct_onward' => $needed === 1,
+                // Boarding ranks a stop with a direct route on by that flight's chance alone
+                'direct_on_chance' => $needed === 1 ? round($directOnChance * 100, 1) : null,
+                'rank_key' => TrafficGraphService::stopRank($needed, $directOnChance, $onwardChance),
                 // Every way on from the stop counted (TrafficGraphService::waysOn)
                 'onward_chance' => round($onwardChance * 100, 1),
                 // Of getting there from here: the first leg's chance too
@@ -211,8 +215,15 @@ class PassengerOptions
             ];
         }
 
-        // Boarding's order: fewest flights still needed, then the likeliest
-        usort($vias, fn (array $a, array $b) => [$a['flights_after'], $b['onward_chance']] <=> [$b['flights_after'], $a['onward_chance']]);
+        // Boarding's order (TrafficGraphService::stopRank), numbered: the stop a passenger would fly to first if a
+        // flight to every one of them were on the ground at once
+        usort($vias, fn (array $a, array $b) => $b['rank_key'] <=> $a['rank_key']);
+
+        foreach ($vias as $i => &$via) {
+            $via['choice'] = $i + 1;
+            unset($via['rank_key']);
+        }
+        unset($via);
 
         // Holding out for a direct flight (or out of flights): no stop is an option at all
         if ($connectionsBlocked !== null) {

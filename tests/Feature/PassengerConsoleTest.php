@@ -6,6 +6,7 @@ use App\Jobs\GeneratePassengerItineraries;
 use App\Models\Airport;
 use App\Models\BoardingDecision;
 use App\Models\FlightSession;
+use App\Models\InternationalDestination;
 use App\Models\Passenger;
 use App\Models\PassengerEvent;
 use App\Models\PassengerFlightHistory;
@@ -337,6 +338,61 @@ class PassengerConsoleTest extends TestCase
         // YSSY is full, and YMAY's weight is 1 in 40,000 of the draws - it used to receive all 200 (capped at 50).
         $this->assertSame(0, Passenger::where('origin_icao', 'YSSY')->count());
         $this->assertLessThanOrEqual(2, Passenger::where('origin_icao', 'YMAY')->count());
+    }
+
+    public function test_a_flight_leaving_an_international_airport_decides_nothing(): void
+    {
+        Airport::create(['icao' => 'WSSS', 'name' => 'Singapore', 'lat' => 1.359, 'lon' => 103.989, 'is_vatpac' => false, 'tier' => 1]);
+        InternationalDestination::create(['icao' => 'WSSS']);
+
+        $session = FlightSession::create([
+            'cid' => 1234567, 'callsign' => 'BAW15', 'logon_time' => now(), 'dep' => 'WSSS', 'arr' => 'YSSY',
+            'aircraft_icao' => 'A388', 'lat' => 1.359, 'lon' => 103.989, 'altitude' => 20, 'groundspeed' => 0, 'heading' => 0,
+            'relevant' => true, 'status' => 'on_ground', 'connected_on_ground' => true, 'last_seen_at' => now(),
+        ]);
+
+        // Doors still close, but there's no manifest to decide and nothing for the console
+        $this->assertTrue(app(PassengerBoardingEngine::class)->maybeLockBoarding(
+            $session, (object) ['deptime' => '0000'], 10, 'WSSS', 'YSSY', new InternationalDestinationRouter, [], now()
+        ));
+        $this->assertSame(0, BoardingDecision::count());
+    }
+
+    public function test_boarding_locks_are_badged_and_filterable_by_where_they_fly(): void
+    {
+        InternationalDestination::create(['icao' => 'WSSS']);
+        InternationalDestination::create(['icao' => 'PHNL']);
+
+        foreach ([['JST406', 'YSSY', 'YBCG'], ['QFA1', 'YSSY', 'WSSS'], ['QFA104', 'PHNL', 'YSSY'], ['FJI362', 'WSSS', 'PHNL']] as [$callsign, $dep, $arr]) {
+            BoardingDecision::create([
+                'callsign' => $callsign, 'dep' => $dep, 'arr' => $arr, 'aircraft_icao' => 'A320',
+                'candidates' => [], 'groups' => [], 'decided_at' => now(),
+            ]);
+        }
+
+        $console = $this->actingAs($this->user(['view passenger console']));
+
+        $console->get('/console')->assertOk()
+            ->assertSeeInOrder(['JST406', 'Domestic'])->assertSeeInOrder(['QFA1', 'Outbound'])
+            ->assertSeeInOrder(['QFA104', 'Inbound'])->assertSeeInOrder(['FJI362', 'Overseas']);
+        $console->get('/console?kind=domestic')->assertSee('JST406')->assertDontSee('QFA104')->assertDontSee('FJI362')->assertDontSee('>QFA1<', false);
+        $console->get('/console?kind=outbound')->assertSee('QFA1')->assertDontSee('JST406')->assertDontSee('QFA104');
+        $console->get('/console?kind=international')->assertSee('QFA104')->assertSee('FJI362')->assertDontSee('JST406');
+    }
+
+    public function test_the_live_map_counts_itineraries_generated_in_the_last_day_by_where_they_are(): void
+    {
+        $this->waitingPassenger('YPPH', 'YBAS');                     // waiting to start
+        $this->waitingPassenger('YBRM', 'YBAS', legsTaken: 1);       // at a stop
+        $this->waitingPassenger('YPPH', 'YBAS')->update(['status' => 'boarded']);
+        $this->waitingPassenger('YPPH', 'YBAS')->update(['status' => 'completed']);
+        $this->waitingPassenger('YPPH', 'YBAS')->update(['status' => 'stranded']);
+        $this->waitingPassenger('YPPH', 'YBAS')->update(['generated_at' => now()->subHours(30)]); // too long ago
+
+        $this->getJson('/flights/live/itinerary-stats')->assertOk()->assertExactJson([
+            'hours' => 24, 'generated' => 5, 'completed' => 1, 'at_stop' => 1, 'on_flight' => 1,
+            'not_started' => 1, 'stranded' => 1, 'cancelled' => 0,
+        ]);
     }
 
     private function user(array $attributes): User

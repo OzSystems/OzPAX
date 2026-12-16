@@ -8,6 +8,7 @@ const LIVE_FLIGHTS_URL = '/flights/live/flights';
 const LIVE_AIRPORTS_URL = '/flights/live/airports';
 const LIVE_PASSENGERS_URL = '/flights/live/passengers';
 const LIVE_MOST_TRAVELLED_URL = '/flights/live/most-travelled';
+const LIVE_ITINERARY_STATS_URL = '/flights/live/itinerary-stats';
 const passengerDetailUrl = (id) => `/flights/live/passengers/${id}`;
 const POLL_MS = 20_000; // VATSIM datafeed is cached server-side for 15s
 const TRAVELLED_PANEL_MINIMIZED_KEY = 'ozpax-travelled-panel-minimized';
@@ -26,6 +27,8 @@ const map = createMap('map');
 let flightsData = emptyCollection(); // airborne only - what's actually drawn as map icons
 let groundFlights = []; // on-the-ground sessions, surfaced only via airport popups
 let airportsData = emptyCollection();
+let itineraryStats = null; // "More stats" (MapController::liveItineraryStats) - fetched only while it's open
+let moreStatsOpen = false; // closed on every page load
 let selection = null; // { type: 'airport', icao } | { type: 'aircraft', callsign } | { type: 'passenger', detail } | { type: 'options', detail, options }
 let polledAt = performance.now();
 let polledFlights = []; // the last poll's airborne features, the glide's starting points
@@ -578,6 +581,13 @@ function optionLine(a, b, part, score, label, extra = {}) {
     return { type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircleArc(a, b, 32) }, properties: { part, score, label, ...extra } };
 }
 
+// 1st, 2nd, 3rd... - the order boarding would pick a passenger's stops in
+function ordinal(n) {
+    const tens = n % 100;
+    const suffix = tens >= 11 && tens <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th');
+    return `${n}${suffix}`;
+}
+
 // One colour per route on the options map, in the panel's order
 const ROUTE_COLORS = ['#5BC0FF', '#B08CFF', '#4FD1A5', '#FFD166', '#FF7EB6', '#7FE3F0', '#C3E88D', '#F4A261', '#A0A8FF', '#FF9F80'];
 const ROUTE_GAP_PX = 4;
@@ -647,6 +657,13 @@ function buildOptionLines(options) {
         });
     }
 
+    // Each stop's place in boarding's order of choice, above the airport
+    for (const via of options.vias) {
+        const stop = at(via.icao);
+        if (!stop) continue;
+        features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: stop }, properties: { part: 'choice', label: `${ordinal(via.choice)} choice` } });
+    }
+
     return { type: 'FeatureCollection', features };
 }
 
@@ -685,11 +702,12 @@ function optionsPanelHtml(detail, o) {
                     + `<div class="row indent2"><span>${legs} flights</span></div>`;
             }).join('');
 
-            return `<div class="row"><span>via <strong>${esc(v.icao)}</strong>${tier(v.tier)} <span class="panel-muted">· ${v.direct_onward ? '1 more flight' : '2 more flights'}</span></span><span class="num"><strong>${pct(v.chance)}</strong></span></div>`
+            const why = v.direct_onward ? `direct on ${pct(v.direct_on_chance)}` : 'every way on';
+            return `<div class="row"><span><span class="choice-tag">${ordinal(v.choice)}</span> via <strong>${esc(v.icao)}</strong>${tier(v.tier)} <span class="panel-muted">· ${v.direct_onward ? '1 more flight' : '2 more flights'}, ranked by ${why}</span></span><span class="num"><strong>${pct(v.chance)}</strong></span></div>`
                 + lines
                 + (v.on_ground.length ? `<div class="row indent panel-muted"><span>${nowFlights(v.on_ground).replace(' · ', '')}</span></div>` : '');
         }).join('')
-            + `<div class="row panel-muted" style="margin-top:4px"><span>Flights flown each leg their way in 8 weeks; % is the chance of getting there before they give up. A stop's bold % counts every way on from it, its routes' are each on their own. Boarding takes a stop with a direct route on (${fmt(o.min_connection_flights)}+ flights) before one needing two more flights, then the likeliest.</span></div>`;
+            + `<div class="row panel-muted" style="margin-top:4px"><span>Flights flown each leg their way in 8 weeks; % is the chance of getting there before they give up. A stop's bold % counts every way on from it, its routes' are each on their own. 1st, 2nd... is the order boarding picks stops in if flights to all of them were on the ground at once: a stop with a direct route on (${fmt(o.min_connection_flights)}+ flights) first, the likeliest direct flight on winning; then the rest, by every way on.</span></div>`;
     }
 
     const ruledOut = Object.entries(o.ruled_out ?? {});
@@ -918,6 +936,48 @@ function summaryHtml({ airborne, onGround, waiting, boardedOnGround, flying }) {
         + `</div>`;
 }
 
+// "More stats": the itineraries generated lately, by how they've got on - like the itineraries block above it. Those
+// waiting to start or on a flight are left out: the block above already has them. The bar is of every one generated,
+// so what's left of it is those.
+function moreStatsHtml() {
+    const s = itineraryStats;
+    let body = '<div class="row panel-muted"><span>Loading…</span></div>';
+
+    if (s) {
+        const parts = [
+            { label: 'Reached their destination', value: s.completed, color: '#22c55e' },
+            { label: 'At a stop, part way there', value: s.at_stop, color: '#a78bfa' },
+            { label: 'Stranded', value: s.stranded, color: '#ef4444' },
+            ...(s.cancelled > 0 ? [{ label: 'Cancelled', value: s.cancelled, color: '#334155' }] : []),
+        ];
+        const share = (value) => (s.generated ? (value / s.generated) * 100 : 0);
+
+        body = `<div class="summary-block">`
+            + `<span class="summary-value">${fmt(s.generated)}</span><span class="summary-label">Itineraries generated</span>`
+            + `<div class="summary-sub">in the last ${s.hours} hours</div>`
+            + `<div class="stack" role="img" aria-label="${parts.map((p) => `${p.label} ${fmt(p.value)}`).join(', ')}">`
+            + parts.filter((p) => p.value > 0).map((p) => `<span style="width:${share(p.value)}%;background:${p.color}"></span>`).join('')
+            + `</div>`
+            + parts.map((p) => `<div class="row"><span>${legendDot(p.color)}${p.label}</span><span class="num">${fmt(p.value)}</span></div>`).join('')
+            + `</div>`;
+    }
+
+    return `<details class="layers more-stats" ${moreStatsOpen ? 'open' : ''}><summary class="heading">More stats</summary>${body}</details>`;
+}
+
+async function loadItineraryStats() {
+    itineraryStats = await fetchJson(LIVE_ITINERARY_STATS_URL);
+    renderStats();
+}
+
+// <details> doesn't bubble its toggle, hence the capture
+document.getElementById('stats')?.addEventListener('toggle', (e) => {
+    if (!e.target.matches?.('details.more-stats')) return;
+    if (moreStatsOpen === e.target.open) return; // a re-render, not the user
+    moreStatsOpen = e.target.open;
+    if (moreStatsOpen) loadItineraryStats();
+}, true);
+
 function renderStats() {
     const stats = document.getElementById('stats-body');
     if (!stats) return;
@@ -950,6 +1010,7 @@ function renderStats() {
 
     stats.innerHTML = `
         ${summaryHtml({ airborne, onGround, waiting, boardedOnGround, flying })}
+        ${moreStatsHtml()}
         <div class="heading">Busiest right now</div>
         ${rows}
         <div class="heading">Aircraft</div>
@@ -1281,11 +1342,30 @@ map.on('load', async () => {
         paint: { 'line-color': OPTION_DIRECT_COLOR, 'line-width': 3.2, 'line-opacity': 0.95 },
     }, 'airports-glow');
 
+    // Each stop's place in boarding's order of choice (see buildOptionLines)
+    map.addLayer({
+        id: 'passenger-options-choices',
+        type: 'symbol',
+        source: 'passenger-options',
+        filter: ['==', ['get', 'part'], 'choice'],
+        layout: {
+            'text-field': ['get', 'label'],
+            'text-font': ['DIN Pro Bold', 'Arial Unicode MS Bold'],
+            'text-size': 12,
+            'text-anchor': 'bottom',
+            'text-offset': [0, -1.6],
+            'text-allow-overlap': true,
+            'text-ignore-placement': true,
+        },
+        paint: { 'text-color': '#05101F', 'text-halo-color': '#FBBF24', 'text-halo-width': 3 },
+    });
+
     // How often each option leg has been flown, at its midpoint
     map.addLayer({
         id: 'passenger-options-labels',
         type: 'symbol',
         source: 'passenger-options',
+        filter: ['!=', ['get', 'part'], 'choice'],
         layout: {
             'symbol-placement': 'line-center',
             'text-field': ['get', 'label'],
@@ -1493,6 +1573,8 @@ map.on('load', async () => {
         applySelection();
         renderStats();
         renderMostTravelled();
+
+        if (moreStatsOpen) loadItineraryStats();
     };
 
     // A passenger linked from the console (live#passenger=123)
