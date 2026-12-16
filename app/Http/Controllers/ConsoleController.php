@@ -8,6 +8,7 @@ use App\Models\BoardingDecision;
 use App\Models\Passenger;
 use App\Models\PassengerEvent;
 use App\Models\PassengerFlightHistory;
+use App\Services\ItineraryViability;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -53,6 +54,17 @@ class ConsoleController extends Controller
             ->get(['id', 'callsign', 'cid', 'dep', 'arr', 'aircraft_icao', 'seats', 'waiting', 'wanted_terminus', 'wanted_connection', 'boarded', 'decided_at']);
 
         return view('console.index', compact('search', 'airport', 'callsign', 'passengers', 'decisions'));
+    }
+
+    /**
+     * Every itinerary under way checked against today's rules: how many can still get where they're going, and why
+     * the rest can't (ItineraryViability).
+     */
+    public function viability(ItineraryViability $viability): View
+    {
+        set_time_limit(120);
+
+        return view('console.viability', ['report' => $viability->report()]);
     }
 
     /**

@@ -25,15 +25,82 @@ class PassengerOptions
 {
     public function __construct(private readonly TrafficGraphService $graph) {}
 
+    /** @var array<string, true>|null */
+    private ?array $international = null;
+
     /** @return array<string, mixed> */
     public function for(Passenger $passenger): array
     {
-        $current = $passenger->current_icao;
-        $destination = $passenger->destination_icao;
+        $legs = PassengerFlightHistory::where('passenger_id', $passenger->id)->count();
+        $assessment = $this->assess($passenger->current_icao, $passenger->destination_icao, $legs);
+
+        $current = $assessment['current'];
+        $destination = $assessment['destination'];
+        $vias = $assessment['vias'];
+        $connectionsBlocked = $assessment['connections_blocked'];
+        $ruledOut = $assessment['ruled_out'];
+        $maxHops = $assessment['max_hops'];
+        $minConnectionFlights = $assessment['min_connection_flights'];
+        $directFlights = $assessment['direct']['flights'];
+        $otherWay = $assessment['direct']['other_way'];
+        // Flights that could carry them right now, and flights in the air on one of these legs
+        $legPairs = [$current.'>'.$destination => true];
+
+        foreach ($vias as $via) {
+            $legPairs[$current.'>'.$via['icao']] = true;
+            $legPairs[$via['icao'].'>'.$destination] = true;
+        }
+
+        $sessions = FlightSession::whereIn('dep', array_unique(array_merge([$current], array_column($vias, 'icao'))))
+            ->whereIn('status', ['on_ground', 'airborne'])
+            ->get(['callsign', 'dep', 'arr', 'status', 'connected_on_ground', 'boarding_locked_at']);
+
+        $onGroundNow = $sessions
+            ->filter(fn ($s) => $s->status === 'on_ground' && $s->dep === $current && $s->connected_on_ground && $s->boarding_locked_at === null)
+            ->map(fn ($s) => ['callsign' => $s->callsign, 'arr' => $s->arr])
+            ->values();
+
+        $airborne = $sessions
+            ->filter(fn ($s) => $s->status === 'airborne' && isset($legPairs[$s->dep.'>'.$s->arr]))
+            ->pluck('callsign')
+            ->values();
+
+        $coords = Airport::whereIn('icao', array_unique([$current, $destination, ...array_column($vias, 'icao')]))
+            ->where(fn ($q) => $q->where('lat', '!=', 0)->orWhere('lon', '!=', 0))
+            ->get(['icao', 'lat', 'lon'])
+            ->mapWithKeys(fn (Airport $a) => [$a->icao => [(float) $a->lon, (float) $a->lat]]);
+
+        return [
+            'current' => $current,
+            'destination' => $destination,
+            'legs' => $legs,
+            'max_hops' => $maxHops,
+            'min_connection_flights' => $minConnectionFlights,
+            'direct' => ['flights' => $directFlights, 'other_way' => $otherWay, 'on_ground' => $onGroundNow->where('arr', $destination)->pluck('callsign')->values()],
+            'connections_blocked' => $connectionsBlocked,
+            'vias' => array_map(fn (array $via) => $via + [
+                'on_ground' => $onGroundNow->where('arr', $via['icao'])->pluck('callsign')->values(),
+            ], $vias),
+            'ruled_out' => $ruledOut,
+            'airborne' => $airborne,
+            'coords' => $coords,
+        ];
+    }
+
+    /**
+     * The rules alone, for one trip: what the direct route and every stop on the network offer a passenger at
+     * $current bound for $destination who has flown $legs flights. No live flights - see for() - so it's cheap enough
+     * to run over every itinerary (ItineraryViability). $airports, when given, must hold every airport flown to from
+     * $current and both ends.
+     *
+     * @param  Collection<string, Airport>|null  $airports
+     * @return array{current: string, destination: string, legs: int, max_hops: int, hops_left: int, min_connection_flights: int, direct: array{flights: int, other_way: int}, connections_blocked: ?string, vias: array<int, array<string, mixed>>, ruled_out: array<string, int>}
+     */
+    public function assess(string $current, string $destination, int $legs, ?Collection $airports = null): array
+    {
         $edges = $this->graph->edgeWeights();
         $fromHere = $edges[$current] ?? [];
 
-        $legs = PassengerFlightHistory::where('passenger_id', $passenger->id)->count();
         $maxHops = (int) config('passengers.max_hops');
         $hopsLeft = $maxHops - $legs - 1;
         // Every count is of flights flown the passenger's way (see TrafficGraphService::edgeWeights). The other way
@@ -43,7 +110,7 @@ class PassengerOptions
         $threshold = (int) config('passengers.direct_flight_threshold');
         $minConnectionFlights = (int) config('passengers.min_connection_flights');
 
-        $airports = Airport::whereIn('icao', array_unique([$current, $destination, ...array_keys($fromHere)]))
+        $airports ??= Airport::whereIn('icao', array_unique([$current, $destination, ...array_keys($fromHere)]))
             ->get(['icao', 'name', 'lat', 'lon', 'tier'])
             ->keyBy('icao');
 
@@ -56,7 +123,7 @@ class PassengerOptions
             default => null,
         };
 
-        $international = InternationalDestination::pluck('icao')->flip()->all();
+        $international = $this->international ??= InternationalDestination::pluck('icao')->flip()->all();
         $onward = $hopsLeft >= 1 ? $this->graph->onwardConnectionMatrix($current, $hopsLeft) : [];
         $currentDistance = $this->distance($current, $destination, $airports);
 
@@ -103,47 +170,17 @@ class PassengerOptions
             $ruledOut = [];
         }
 
-        // Flights that could carry them right now, and flights in the air on one of these legs
-        $legPairs = [$current.'>'.$destination => true];
-
-        foreach ($vias as $via) {
-            $legPairs[$current.'>'.$via['icao']] = true;
-            $legPairs[$via['icao'].'>'.$destination] = true;
-        }
-
-        $sessions = FlightSession::whereIn('dep', array_unique(array_merge([$current], array_column($vias, 'icao'))))
-            ->whereIn('status', ['on_ground', 'airborne'])
-            ->get(['callsign', 'dep', 'arr', 'status', 'connected_on_ground', 'boarding_locked_at']);
-
-        $onGroundNow = $sessions
-            ->filter(fn ($s) => $s->status === 'on_ground' && $s->dep === $current && $s->connected_on_ground && $s->boarding_locked_at === null)
-            ->map(fn ($s) => ['callsign' => $s->callsign, 'arr' => $s->arr])
-            ->values();
-
-        $airborne = $sessions
-            ->filter(fn ($s) => $s->status === 'airborne' && isset($legPairs[$s->dep.'>'.$s->arr]))
-            ->pluck('callsign')
-            ->values();
-
-        $coords = Airport::whereIn('icao', array_unique([$current, $destination, ...array_column($vias, 'icao')]))
-            ->where(fn ($q) => $q->where('lat', '!=', 0)->orWhere('lon', '!=', 0))
-            ->get(['icao', 'lat', 'lon'])
-            ->mapWithKeys(fn (Airport $a) => [$a->icao => [(float) $a->lon, (float) $a->lat]]);
-
         return [
             'current' => $current,
             'destination' => $destination,
             'legs' => $legs,
             'max_hops' => $maxHops,
+            'hops_left' => $hopsLeft,
             'min_connection_flights' => $minConnectionFlights,
-            'direct' => ['flights' => $directFlights, 'other_way' => $otherWay, 'on_ground' => $onGroundNow->where('arr', $destination)->pluck('callsign')->values()],
+            'direct' => ['flights' => $directFlights, 'other_way' => $otherWay],
             'connections_blocked' => $connectionsBlocked,
-            'vias' => array_map(fn (array $via) => $via + [
-                'on_ground' => $onGroundNow->where('arr', $via['icao'])->pluck('callsign')->values(),
-            ], $vias),
+            'vias' => $vias,
             'ruled_out' => $ruledOut,
-            'airborne' => $airborne,
-            'coords' => $coords,
         ];
     }
 

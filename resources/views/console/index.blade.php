@@ -8,6 +8,7 @@
     <nav class="dev" aria-label="Console pages">
         <span class="dev-label">Console</span>
         <a class="btn" href="{{ route('console.visits') }}">Page visits</a>
+        <a class="btn" href="{{ route('console.viability') }}">Itinerary viability</a>
     </nav>
 
     @can('developer')

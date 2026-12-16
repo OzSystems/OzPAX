@@ -116,6 +116,9 @@ class TrafficGraphService
     /** @var array<string, true>|null */
     private ?array $hopEligibleIcaos = null;
 
+    /** @var array<string, array<string, array<string, int>>> onwardConnectionMatrix results, by excluded airport and hops */
+    private array $onward = [];
+
     /**
      * Flights actually flown each way over the trailing window: A->B counts only flights that went from A to B. A
      * route flown only the other way is no service to someone going this way, so it's never a direct itinerary,
@@ -241,6 +244,12 @@ class TrafficGraphService
      */
     public function onwardConnectionMatrix(string $exclude, int $maxHops): array
     {
+        return $this->onward[$exclude.'|'.$maxHops] ??= $this->computeOnwardConnectionMatrix($exclude, $maxHops);
+    }
+
+    /** @return array<string, array<string, int>> */
+    private function computeOnwardConnectionMatrix(string $exclude, int $maxHops): array
+    {
         $minConnectionFlights = config('passengers.min_connection_flights');
         $edges = [];
 
@@ -274,6 +283,7 @@ class TrafficGraphService
     public function refresh(): void
     {
         $this->edgeWeights = $this->computeEdgeWeights();
+        $this->onward = [];
         $this->hopEligibleIcaos = $this->computeHopEligibleIcaos();
         $this->matrix = $this->computeWidestPathMatrix($this->edgeWeights);
         $this->matrixByHop = $this->computeWidestPathMatrixByHopCount($this->edgeWeights);

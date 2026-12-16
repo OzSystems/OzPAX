@@ -70,6 +70,7 @@ Route::middleware(['auth', 'can:lead-developer', 'throttle:10,1,admin'])->prefix
 Route::middleware(['auth', 'can:'.AppServiceProvider::CONSOLE_ATTRIBUTE, 'throttle:120,1,console'])->prefix('console')->name('console.')->group(function () {
     Route::get('/', [ConsoleController::class, 'index'])->name('index');
     Route::get('/visits', [ConsoleController::class, 'visits'])->name('visits');
+    Route::get('/viability', [ConsoleController::class, 'viability'])->name('viability');
     Route::get('/passengers/{passenger}', [ConsoleController::class, 'passenger'])->name('passenger');
     Route::get('/decisions/{decision}', [ConsoleController::class, 'decision'])->name('decision');
 });
