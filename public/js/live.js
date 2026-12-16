@@ -533,9 +533,15 @@ function selectionFocus() {
     const { options } = selection;
 
     return {
-        icaos: [options.current, options.destination, ...options.vias.map((v) => v.icao)],
+        icaos: optionAirports(options),
         callsigns: options.airborne,
     };
+}
+
+// Every airport on any of a passenger's routes: where they are, their destination, and each first and second stop
+function optionAirports(options) {
+    const stops = options.vias.flatMap((v) => [v.icao, ...(v.then ?? []).map((t) => t.icao)]);
+    return [...new Set([options.current, options.destination, ...stops])];
 }
 
 // label: what the leg's midpoint says on the map - how often it's been flown
@@ -552,19 +558,36 @@ function buildOptionLines(options) {
     const here = at(options.current);
     const there = at(options.destination);
     const features = [];
+    // A leg shared by several routes (say a second stop's last leg) is drawn once, as strong as its best route
+    const legs = new Map();
+    const addLeg = (from, to, part, chance, flights) => {
+        const a = at(from);
+        const b = at(to);
+        if (!a || !b) return;
+        const key = `${from}>${to}`;
+        const known = legs.get(key);
+        if (known && known.chance >= chance) return;
+        legs.set(key, { a, b, part: known?.part === 'hop' ? 'hop' : part, chance, flights });
+    };
 
     // The direct route only if it has ever been flown - a passenger can still wait for one that never comes
     if (here && there && options.direct.flights > 0) {
-        features.push(optionLine(here, there, 'direct', options.direct.flights, `${legLabel(options.direct.flights)} direct`));
+        features.push(optionLine(here, there, 'direct', options.direct.chance, `${legLabel(options.direct.flights)} direct`));
     }
 
     for (const via of options.vias) {
-        const stop = at(via.icao);
-        if (!here || !stop || !there) continue;
-        features.push(
-            optionLine(here, stop, 'hop', via.score, legLabel(via.first_leg)),
-            optionLine(stop, there, 'hop', via.score, legLabel(via.second_leg)),
-        );
+        addLeg(options.current, via.icao, 'hop', via.chance, via.first_leg);
+        if (via.direct_onward) addLeg(via.icao, options.destination, 'hop', via.chance, via.second_leg);
+
+        // Second stops: dotted, fainter - boarding takes a one-stop route first whenever there is one
+        for (const then of via.then ?? []) {
+            addLeg(via.icao, then.icao, 'hop2', then.chance, then.leg);
+            addLeg(then.icao, options.destination, 'hop2', then.chance, then.last_leg);
+        }
+    }
+
+    for (const leg of legs.values()) {
+        features.push(optionLine(leg.a, leg.b, leg.part, leg.chance, legLabel(leg.flights)));
     }
 
     return { type: 'FeatureCollection', features };
@@ -576,13 +599,15 @@ const RULED_OUT_TEXT = {
     weak_leg: 'leg flown too rarely',
     farther: 'farther from the destination',
     no_onward_route: 'no way on from there',
+    direct_likelier: 'waiting for a direct flight is likelier',
 };
 
 function optionsPanelHtml(detail, o) {
     const nowFlights = (callsigns) => (callsigns.length ? ` · <strong>on the ground now: ${callsigns.map(esc).join(', ')}</strong>` : '');
-    const direct = `<div class="row"><span>${legendDot(OPTION_DIRECT_COLOR)}<strong>Direct to ${esc(o.destination)}</strong></span><span class="num">${fmt(o.direct.flights)}</span></div>`
+    const pct = (chance) => `${Math.round(chance)}%`;
+    const direct = `<div class="row"><span>${legendDot(OPTION_DIRECT_COLOR)}<strong>Direct to ${esc(o.destination)}</strong></span><span class="num">${o.direct.flights > 0 ? pct(o.direct.chance) : '–'}</span></div>`
         + `<div class="row indent panel-muted"><span>${o.direct.flights > 0 ? `flown ${esc(o.current)} → ${esc(o.destination)} in 8 weeks` : `nobody flew ${esc(o.current)} → ${esc(o.destination)} in 8 weeks`}`
-        + `${o.direct.other_way > 0 ? ` (${fmt(o.direct.other_way)} the other way, not counted)` : ''}${nowFlights(o.direct.on_ground)}</span></div>`;
+        + `${o.direct.flights > 0 ? ` (${fmt(o.direct.flights)})` : ''}${o.direct.other_way > 0 ? ` (${fmt(o.direct.other_way)} the other way, not counted)` : ''}${nowFlights(o.direct.on_ground)}</span></div>`;
 
     let connections;
 
@@ -591,14 +616,22 @@ function optionsPanelHtml(detail, o) {
     } else if (o.vias.length === 0) {
         connections = `<span class="panel-muted">No stop on the network gets them closer with a way on to ${esc(o.destination)}.</span>`;
     } else {
-        // Each leg on its own line, with the flights flown that way
-        const leg = (from, to, flights) => `<div class="row indent"><span>${esc(from)} → ${esc(to)}</span><span class="num">${fmt(flights)}</span></div>`;
+        // Each leg on its own line, with the flights flown that way; each route with its chance of getting there
+        const leg = (from, to, flights, cls = 'indent') => `<div class="row ${cls}"><span>${esc(from)} → ${esc(to)}</span><span class="num">${fmt(flights)}</span></div>`;
+        const tier = (t) => (t ? ` <span class="panel-muted">T${t}</span>` : '');
 
-        connections = o.vias.map((v) => `<div class="row"><span>${legendDot(OPTION_HOP_COLOR)}via <strong>${esc(v.icao)}</strong>${v.tier ? ` <span class="panel-muted">T${v.tier}</span>` : ''}</span></div>`
-            + leg(o.current, v.icao, v.first_leg)
-            + leg(v.icao, o.destination, v.second_leg)
-            + (v.on_ground.length ? `<div class="row indent panel-muted"><span>${nowFlights(v.on_ground).replace(' · ', '')}</span></div>` : '')).join('')
-            + `<div class="row panel-muted" style="margin-top:4px"><span>Flights flown that way in 8 weeks - a connection needs ${fmt(o.min_connection_flights)} on each leg.</span></div>`;
+        connections = o.vias.map((v) => {
+            const then = (v.then ?? []).map((t) => `<div class="row indent"><span>${v.direct_onward ? 'or ' : ''}on via <strong>${esc(t.icao)}</strong>${tier(t.tier)}</span><span class="num">${pct(t.chance)}</span></div>`
+                + leg(v.icao, t.icao, t.leg, 'indent2')
+                + leg(t.icao, o.destination, t.last_leg, 'indent2')).join('');
+
+            return `<div class="row"><span>${legendDot(OPTION_HOP_COLOR)}via <strong>${esc(v.icao)}</strong>${tier(v.tier)}</span><span class="num">${v.direct_onward ? pct(v.chance) : ''}</span></div>`
+                + leg(o.current, v.icao, v.first_leg)
+                + (v.direct_onward ? leg(v.icao, o.destination, v.second_leg) : '')
+                + then
+                + (v.on_ground.length ? `<div class="row indent panel-muted"><span>${nowFlights(v.on_ground).replace(' · ', '')}</span></div>` : '');
+        }).join('')
+            + `<div class="row panel-muted" style="margin-top:4px"><span>Flights flown that way in 8 weeks - a connection needs ${fmt(o.min_connection_flights)} on each leg. % is the chance every leg gets a flight before they give up. Boarding takes a one-stop route before a two-stop, then the likeliest.</span></div>`;
     }
 
     const ruledOut = Object.entries(o.ruled_out ?? {});
@@ -626,7 +659,7 @@ function showPassengerOptions(id) {
         selection = { type: 'options', detail, options };
         applySelection();
 
-        const points = [options.current, options.destination, ...options.vias.map((v) => v.icao)]
+        const points = optionAirports(options)
             .map((icao) => options.coords?.[icao] ?? airportCoords(icao))
             .filter(Boolean);
         if (points.length > 1) {
@@ -1164,8 +1197,8 @@ map.on('load', async () => {
         paint: { 'line-color': linkColor, 'line-width': 1.6, 'line-opacity': 0.8, 'line-dasharray': [2, 2] },
     }, 'airports-glow');
 
-    // A passenger's options (see buildOptionLines): the direct route solid coral, each connection dashed, thicker
-    // the stronger its weakest leg.
+    // A passenger's options (see buildOptionLines): the direct route solid coral, each one-stop route dashed and each
+    // second stop dotted, thicker the likelier the route.
     map.addSource('passenger-options', { type: 'geojson', data: emptyCollection() });
     map.addLayer({
         id: 'passenger-options-hops',
@@ -1175,8 +1208,20 @@ map.on('load', async () => {
         paint: {
             'line-color': OPTION_HOP_COLOR,
             'line-opacity': 0.75,
-            'line-width': ['interpolate', ['linear'], ['get', 'score'], 0, 1.2, 50, 2.4, 200, 4],
+            'line-width': ['interpolate', ['linear'], ['get', 'score'], 0, 1.2, 50, 2.4, 100, 4],
             'line-dasharray': [2, 1.6],
+        },
+    }, 'airports-glow');
+    map.addLayer({
+        id: 'passenger-options-second-stops',
+        type: 'line',
+        source: 'passenger-options',
+        filter: ['==', ['get', 'part'], 'hop2'],
+        paint: {
+            'line-color': OPTION_HOP_COLOR,
+            'line-opacity': 0.5,
+            'line-width': ['interpolate', ['linear'], ['get', 'score'], 0, 1, 100, 2.4],
+            'line-dasharray': [0.6, 1.8],
         },
     }, 'airports-glow');
     map.addLayer({

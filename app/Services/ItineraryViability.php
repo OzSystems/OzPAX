@@ -31,6 +31,7 @@ class ItineraryViability
     public const REASONS = [
         'direct' => 'Can fly straight there',
         'connection' => 'Can get there with one stop',
+        'two_stops' => 'Can get there with two stops',
         'final_flight' => 'On board the flight to their destination',
         'thin_direct' => 'Straight route, but rarely flown',
         'out_of_flights' => 'Used their flights, none straight on',
@@ -51,7 +52,8 @@ class ItineraryViability
 
         return match ($reason) {
             'direct' => "Pilots have flown from where they are straight to their destination at least {$minDirect} times in 8 weeks, so a flight that takes them all the way is likely to turn up. Includes boarded passengers whose flight lands somewhere with a route like that on.",
-            'connection' => "Nothing busy enough flies straight there, but there's a stop that works: both legs flown at least {$minLeg} times their way in 8 weeks, the stop is Tier {$hopTier} or busier, not international, and closer to their destination than they are now.",
+            'connection' => "Nothing busy enough flies straight there, but there's a stop with a direct route on: both legs flown at least {$minLeg} times their way in 8 weeks, the stop Tier {$hopTier} or busier, not international, closer to their destination than they are now, and likelier to get them there than waiting for a direct flight.",
+            'two_stops' => "No stop has a direct route on, but one leads to a second stop that does: three flights, every leg flown at least {$minLeg} times their way in 8 weeks, each stop Tier {$hopTier} or busier, not international, and closer to their destination than the airport before it. Boarding still takes a one-stop route if one turns up.",
             'final_flight' => 'Boarded on a flight that lands at their destination: their trip ends when it does.',
             'thin_direct' => 'The only way there is straight, and pilots have flown it only 1 to '.($minDirect - 1).' times their way in 8 weeks, so they may give up waiting before one turns up.',
             'out_of_flights' => 'Taken '.($maxHops - 1)." of their {$maxHops} flights, so only a flight straight to their destination will do, and nobody has flown that way in 8 weeks.",
@@ -89,6 +91,7 @@ class ItineraryViability
         $generatorDisagreesRecent = 0;
         $newestFailure = null;
         $reachable = [];
+        $routes = ['connection' => [], 'two_stops' => []];
 
         foreach ($trips as $trip) {
             [$verdict, $reason, $assessment] = $this->judge($trip, $airports, $minDirect);
@@ -97,6 +100,10 @@ class ItineraryViability
             $verdicts[$verdict] += $count;
             $reasons[$reason] += $count;
             $byStatus[$trip->status][$verdict] = ($byStatus[$trip->status][$verdict] ?? 0) + $count;
+
+            if (isset($routes[$reason])) {
+                $this->addRoute($routes[$reason], $reason, $trip, $assessment, $count);
+            }
 
             if ($verdict === 'viable') {
                 continue;
@@ -149,6 +156,20 @@ class ItineraryViability
         arsort($failingAirports);
         arsort($ruledOutTotals);
 
+        foreach ($routes as $kind => $list) {
+            uasort($list, fn (array $a, array $b) => $b['passengers'] <=> $a['passengers']);
+            $passengers = array_sum(array_column($list, 'passengers'));
+            $routes[$kind] = [
+                'trips' => count($list),
+                'passengers' => $passengers,
+                // Of each trip's best route, weighted by its passengers
+                'average_chance' => $passengers > 0
+                    ? round(array_sum(array_map(fn (array $r) => $r['chance'] * $r['passengers'], $list)) / $passengers, 1)
+                    : null,
+                'top' => array_slice(array_values($list), 0, 25),
+            ];
+        }
+
         return [
             'generated_at' => $now,
             'total' => $total,
@@ -162,6 +183,7 @@ class ItineraryViability
                 ->map(fn (int $n, string $icao) => ['icao' => $icao, 'passengers' => $n, 'tier' => $airports->get($icao)?->tier, 'name' => $airports->get($icao)?->name])
                 ->values()->all(),
             'ruled_out' => $ruledOutTotals,
+            'routes' => $routes,
             'recent_hours' => self::RECENT_HOURS,
             'recent_failures' => $recentFailures,
             'newest_failure' => $newestFailure ? Carbon::parse($newestFailure) : null,
@@ -231,12 +253,61 @@ class ItineraryViability
 
         return match (true) {
             $direct >= $minDirect => ['viable', 'direct', $assessment],
-            $assessment['vias'] !== [] => ['viable', 'connection', $assessment],
+            collect($assessment['vias'])->contains('direct_onward', true) => ['viable', 'connection', $assessment],
+            $assessment['vias'] !== [] => ['viable', 'two_stops', $assessment],
             $direct > 0 => ['at_risk', 'thin_direct', $assessment],
             $assessment['hops_left'] < 1 => ['not_viable', 'out_of_flights', $assessment],
             $assessment['connections_blocked'] !== null => ['not_viable', 'tier1_no_direct', $assessment],
             default => ['not_viable', 'no_route', $assessment],
         };
+    }
+
+    /**
+     * Adds a trip that can get there with one stop or two to its section of the report, with the best route boarding
+     * would take (PassengerOptions orders the stops as boarding ranks them) and how many routes it has.
+     *
+     * @param  array<string, array<string, mixed>>  $list
+     * @param  array<string, mixed>  $assessment
+     */
+    private function addRoute(array &$list, string $kind, object $trip, array $assessment, int $count): void
+    {
+        $from = $assessment['current'];
+        $destination = $assessment['destination'];
+        $best = null;
+        $options = 0;
+
+        foreach ($assessment['vias'] as $via) {
+            if ($kind === 'connection') {
+                if (! $via['direct_onward']) {
+                    continue;
+                }
+
+                $options++;
+                $best ??= ['route' => [$from, $via['icao'], $destination], 'chance' => $via['chance'], 'legs' => [$via['first_leg'], $via['second_leg']]];
+
+                continue;
+            }
+
+            foreach ($via['then'] as $then) {
+                $options++;
+
+                if ($best === null || $then['chance'] > $best['chance']) {
+                    $best = ['route' => [$from, $via['icao'], $then['icao'], $destination], 'chance' => $then['chance'], 'legs' => [$via['first_leg'], $then['leg'], $then['last_leg']]];
+                }
+            }
+        }
+
+        if ($best === null) {
+            return;
+        }
+
+        $key = "{$from}>{$destination}";
+        $list[$key] ??= $best + ['from' => $from, 'destination' => $destination, 'passengers' => 0, 'boarded' => 0, 'options' => $options, 'sample_id' => (int) $trip->sample_id];
+        $list[$key]['passengers'] += $count;
+
+        if ($trip->status === 'boarded') {
+            $list[$key]['boarded'] += $count;
+        }
     }
 
     /** @return array<string, true> Every destination the generator could pick from $icao today, in any hop bucket. */

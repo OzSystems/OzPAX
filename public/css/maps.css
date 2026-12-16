@@ -111,6 +111,11 @@ html, body {
     white-space: nowrap;
 }
 
+.row.indent2 {
+    padding-left: 24px;
+    color: var(--muted);
+}
+
 .row.indent {
     padding-left: 12px;
     color: var(--muted);

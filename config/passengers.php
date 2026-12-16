@@ -17,12 +17,13 @@ return [
     // decision only ever looks one hop ahead and has no memory of how many
     // hops already happened.
     //
-    // Must match the largest key in hop_distribution below. At 2, a
-    // passenger only ever boards a connection when the stop it lands at
-    // has a real direct flight on to their destination (one flight left) -
-    // never a connection that would need two more after it (e.g. YPPH ->
-    // YBRM -> YPDN -> YBAS).
-    'max_hops' => 2,
+    // Must match the largest key in hop_distribution below. At 3, a
+    // passenger can connect at up to two stops (e.g. YPPH -> YPAD -> YMML ->
+    // YMHB): from their first airport they board a flight to a stop with a
+    // route on within the two flights left; from a stop with two flights
+    // left, a flight to another stop with a direct flight on; with one left,
+    // only a flight straight to their destination.
+    'max_hops' => 3,
 
     // An airport numerically ABOVE this tier (i.e. quieter than it) is
     // never used as an intermediate connecting point in any path - it
@@ -106,7 +107,8 @@ return [
     ],
 
     // Target split of how many flights a newly generated itinerary should
-    // need to complete, keyed by hop count (1 = direct, 2 = one connection)
+    // need to complete, keyed by hop count (1 = direct, 2 = one connection,
+    // 3 = two connections)
     // - keys must run 1..max_hops (see above). Applied per
     // origin before the usual traffic-weighted destination pick happens
     // within whichever bucket gets rolled - if an origin has nothing in a
@@ -114,8 +116,9 @@ return [
     // still apply normally (see GeneratePassengerItineraries::pickHopBucket).
     // Most real trips are direct or one-stop, so weight it heavily that way.
     'hop_distribution' => [
-        1 => 0.90,
+        1 => 0.85,
         2 => 0.10,
+        3 => 0.05,
     ],
 
     // Multiplies a candidate destination's traffic-graph weight, keyed by
@@ -206,6 +209,11 @@ return [
     // e.g. 5 stranded and 0 flown out reads as 5 in 25 (80% kept), not 100%
     // stranded. Raise to forgive small samples more.
     'stranding_dampening_prior' => 20,
+
+    // Hours a connecting passenger has waited at their current airport before they're seated alongside passengers
+    // flying straight to their destination rather than after them (see PassengerBoardingEngine::maybeLockBoarding).
+    // Otherwise a steady stream of new direct passengers can keep them off every flight until they expire.
+    'connection_priority_after_hours' => 72,
 
     // Minutes before a session's filed departure time that its boarding
     // manifest locks, if it hasn't already locked from starting to taxi

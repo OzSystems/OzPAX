@@ -9,6 +9,7 @@
         'weak_leg' => 'First leg flown too rarely (under '.$report['rules']['min_connection_flights'].' their way)',
         'farther' => 'Farther from their destination',
         'no_onward_route' => 'No onward route from the stop',
+        'direct_likelier' => 'Waiting for a direct flight is likelier',
     ];
     $rules = $report['rules'];
 @endphp
@@ -64,7 +65,7 @@
                 <thead><tr><th>Reason</th><th></th><th class="num">Passengers</th><th class="num">Share</th></tr></thead>
                 <tbody>
                     @foreach ($report['reasons'] as $reason => $n)
-                        @php $verdict = in_array($reason, ['direct', 'connection', 'final_flight'], true) ? 'viable' : ($reason === 'thin_direct' ? 'at_risk' : 'not_viable'); @endphp
+                        @php $verdict = in_array($reason, ['direct', 'connection', 'two_stops', 'final_flight'], true) ? 'viable' : ($reason === 'thin_direct' ? 'at_risk' : 'not_viable'); @endphp
                         <tr>
                             <td><strong>{{ \App\Services\ItineraryViability::REASONS[$reason] }}</strong><div class="muted reason-detail">{{ \App\Services\ItineraryViability::explain($reason) }}</div></td>
                             <td><span class="pill {{ $verdictPills[$verdict] }}">{{ $verdictLabels[$verdict] }}</span></td>
@@ -75,6 +76,49 @@
                 </tbody>
             </table>
         </div>
+
+        @foreach (['connection' => 'One stop', 'two_stops' => 'Two stops'] as $kind => $heading)
+            @php $section = $report['routes'][$kind]; @endphp
+            <h2>{{ $heading }}</h2>
+            @if ($section['trips'] === 0)
+                <p class="muted">No passenger’s best way there needs {{ strtolower($heading) }}.</p>
+            @else
+                <div class="grid">
+                    <div class="stat card"><div class="label">Passengers</div><div class="value">{{ number_format($section['passengers']) }}</div><div class="muted">{{ $report['total'] > 0 ? round($section['passengers'] / $report['total'] * 100, 1) : 0 }}% of all</div></div>
+                    <div class="stat card"><div class="label">Distinct trips</div><div class="value">{{ number_format($section['trips']) }}</div></div>
+                    <div class="stat card"><div class="label">Average chance of getting there</div><div class="value">{{ $section['average_chance'] }}%</div><div class="muted">by each trip’s best route</div></div>
+                </div>
+                <p class="muted">The {{ count($section['top']) }} biggest trips, each with the best route boarding would take: fewest flights first, then the likeliest. The chance is of every leg getting a flight within {{ config('passengers.expiry_days') }} days, from flights their way in the last 8 weeks.</p>
+                <div class="table-scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Trip</th>
+                                <th>Best route</th>
+                                <th>Flights on each leg</th>
+                                <th class="num">Chance</th>
+                                <th class="num">Routes</th>
+                                <th class="num">Passengers</th>
+                                <th>Example</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($section['top'] as $row)
+                                <tr>
+                                    <td class="mono"><strong>{{ $row['from'] }} → {{ $row['destination'] }}</strong></td>
+                                    <td class="mono">{{ implode(' → ', $row['route']) }}</td>
+                                    <td class="mono">{{ implode(' · ', $row['legs']) }}</td>
+                                    <td class="num"><span class="pill {{ $row['chance'] >= 70 ? 'good' : ($row['chance'] >= 40 ? 'warn' : 'bad') }}">{{ $row['chance'] }}%</span></td>
+                                    <td class="num">{{ $row['options'] }}</td>
+                                    <td class="num">{{ number_format($row['passengers']) }}@if ($row['boarded'] > 0) <span class="muted">({{ $row['boarded'] }} boarded)</span>@endif</td>
+                                    <td><a href="{{ route('console.passenger', $row['sample_id']) }}">#{{ $row['sample_id'] }}</a></td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+        @endforeach
 
         <h2>By status</h2>
         <div class="table-scroll">
@@ -181,8 +225,9 @@
         <ul class="rules">
             <li>At most <strong>{{ $rules['max_hops'] }}</strong> flights per trip.</li>
             <li>A direct route counts once flown at least <strong>{{ $rules['min_direct_flights'] }}</strong> times the passenger’s way.</li>
-            <li>A stop counts when both legs are flown at least <strong>{{ $rules['min_connection_flights'] }}</strong> times the passenger’s way, it’s Tier {{ $rules['hop_min_tier'] }} or busier, not international, and closer to the destination.</li>
+            <li>A stop counts when both legs are flown at least <strong>{{ $rules['min_connection_flights'] }}</strong> times the passenger’s way, it’s Tier {{ $rules['hop_min_tier'] }} or busier, not international, and closer to the destination than the airport before it.</li>
             <li>Tier 1 to Tier 1, or a direct route flown <strong>{{ $rules['direct_flight_threshold'] }}</strong>+ times, waits for a direct flight.</li>
+            <li>Of the flights on the ground, a passenger takes the one needing the fewest flights after it (a stop with a direct route on beats one needing another stop), then the one likeliest to get them there - and only connects if that beats waiting for a direct flight.</li>
         </ul>
     </div>
 

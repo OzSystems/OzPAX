@@ -17,7 +17,8 @@ use Illuminate\Database\Eloquent\Model;
  * candidates: [{session_id, callsign, arr, flights, tier, this, connect}] - connect is null when the flight could be
  *             a connection from here at all, else why not (international, below_hop_tier, weak_leg).
  * groups:     [{dest, legs, count, outcome (this|other|none), pick, pick_callsign, pick_arr, terminus, reason, detail,
- *             scores {session_id: onward score, or 'farther'}}]
+ *             scores {session_id, chance: % likely to get there from where it lands, flights: more flights needed} or
+ *             {session_id, score: 'farther'} - records from before chances kept a widest-path score instead}]
  */
 class BoardingDecision extends Model
 {

@@ -70,7 +70,7 @@
     @else
         <div class="table-scroll">
             <table>
-                <thead><tr><th>Going to</th><th class="num">Flown</th><th class="num">Passengers</th><th>Decision</th><th>Why</th><th>Onward scores</th></tr></thead>
+                <thead><tr><th>Going to</th><th class="num">Flown</th><th class="num">Passengers</th><th>Decision</th><th>Why</th><th>Each flight’s chance of getting them there</th></tr></thead>
                 <tbody>
                     @foreach ($groups as $g)
                         @php [$tone, $label] = $outcomePill[$g['outcome']] ?? ['quiet', $g['outcome']]; @endphp
@@ -87,7 +87,7 @@
                             <td>{{ $g['detail'] }}</td>
                             <td class="mono">
                                 @foreach ($g['scores'] ?? [] as $s)
-                                    <div>{{ $callsigns[$s['session_id']] ?? '#'.$s['session_id'] }}: {{ $s['score'] === 'farther' ? 'lands farther away' : $s['score'] }}</div>
+                                    <div>{{ $callsigns[$s['session_id']] ?? '#'.$s['session_id'] }}: @if (($s['score'] ?? null) === 'farther') lands farther away @elseif (array_key_exists('chance', $s)) {{ $s['chance'] > 0 ? $s['chance'].'%, '.$s['flights'].' more '.($s['flights'] === 1 ? 'flight' : 'flights') : 'no route on' }} @else {{ $s['score'] }} @endif</div>
                                 @endforeach
                             </td>
                         </tr>

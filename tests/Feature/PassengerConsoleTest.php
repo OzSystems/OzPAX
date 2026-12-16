@@ -89,6 +89,30 @@ class PassengerConsoleTest extends TestCase
         $this->assertSame($session->id, $passenger->fresh()->boarded_flight_session_id);
     }
 
+    public function test_a_connection_waiting_72_hours_competes_with_direct_passengers_for_seats(): void
+    {
+        $this->flights('YPPH', 'YBRM', 20);
+        $this->flights('YBRM', 'YBAS', 20);
+        mt_srand(1);
+
+        // A full flight's worth flying straight to YBRM (150 seats, AircraftType::FALLBACK_MAX_PAX)
+        for ($i = 0; $i < 150; $i++) {
+            $this->waitingPassenger('YPPH', 'YBRM');
+        }
+
+        $longWait = $this->waitingPassenger('YPPH', 'YBAS');
+        $longWait->update(['last_movement_at' => now()->subHours(80)]);
+        $shortWait = $this->waitingPassenger('YPPH', 'YBAS');
+        $shortWait->update(['last_movement_at' => now()->subHours(10)]);
+
+        $session = $this->lockBoarding('YPPH', 'YBRM');
+
+        $this->assertSame($session->id, $longWait->fresh()->boarded_flight_session_id);
+        $this->assertSame('waiting', $shortWait->fresh()->status);
+        $this->assertSame(150, Passenger::where('boarded_flight_session_id', $session->id)->count());
+        $this->assertSame(2, BoardingDecision::latest('id')->first()->wanted_connection);
+    }
+
     public function test_after_one_flight_only_a_flight_to_the_destination_is_boarded(): void
     {
         $this->flights('YPPH', 'YBRM', 20);
@@ -235,7 +259,10 @@ class PassengerConsoleTest extends TestCase
             ->assertJsonPath('direct.flights', 3)
             ->assertJsonPath('connections_blocked', null)
             ->assertJsonPath('vias.0.icao', 'YBRM')
-            ->assertJsonPath('vias.0.score', 15)
+            ->assertJsonPath('vias.0.flights_after', 1)
+            ->assertJsonPath('vias.0.onward_chance', 84.7)
+            ->assertJsonPath('vias.0.chance', 77.7)
+            ->assertJsonPath('direct.chance', 31.3)
             ->assertJsonPath('vias.0.first_leg', 20)
             ->assertJsonPath('vias.0.second_leg', 15)
             ->assertJsonPath('min_connection_flights', 10)

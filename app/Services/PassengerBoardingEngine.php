@@ -3,8 +3,8 @@
 namespace App\Services;
 
 use App\Models\AircraftType;
-use App\Models\BoardingDecision;
 use App\Models\Airport;
+use App\Models\BoardingDecision;
 use App\Models\Flight;
 use App\Models\FlightSession;
 use App\Models\InternationalDestination;
@@ -37,11 +37,11 @@ use Throwable;
 class PassengerBoardingEngine
 {
     /**
-     * onwardConnectionMatrix results for the boarding lock in progress,
+     * onwardChanceMatrix results for the boarding lock in progress,
      * keyed by hops left - every waiting passenger in one lock shares a
      * current airport, so only the hop budget differs between them.
      *
-     * @var array<int, array<string, array<string, int>>>
+     * @var array<int, array<string, array<string, float>>>
      */
     private array $onwardMatrices = [];
 
@@ -139,8 +139,16 @@ class PassengerBoardingEngine
             }
         }
 
-        // Anyone flying straight to their destination is seated before anyone connecting.
-        $selected = $this->fillSeats($terminusMatches, $maxPax);
+        // Anyone flying straight to their destination is seated before anyone connecting - except a connecting
+        // passenger who has already waited connection_priority_after_hours here, who competes for the first seats
+        // alongside them (still weighted by how long each has waited, see fillSeats).
+        $priorityAfter = Carbon::now()->subHours((int) config('passengers.connection_priority_after_hours'));
+        [$longWaits, $connections] = $connections->partition(
+            fn (Passenger $passenger) => $passenger->last_movement_at !== null && $passenger->last_movement_at <= $priorityAfter
+        );
+        $connections = $connections->values();
+
+        $selected = $this->fillSeats($terminusMatches->merge($longWaits)->values(), $maxPax);
         $remainingSeats = $maxPax - $selected->count();
 
         if ($remainingSeats > 0) {
@@ -170,7 +178,7 @@ class PassengerBoardingEngine
                 'seats' => $maxPax,
                 'waiting' => $waiting->count(),
                 'wanted_terminus' => $terminusMatches->count(),
-                'wanted_connection' => $connections->count(),
+                'wanted_connection' => $connections->count() + $longWaits->count(),
                 'boarded' => $selected->count(),
                 'candidates' => $candidates,
                 'groups' => array_values($groups),
@@ -291,7 +299,7 @@ class PassengerBoardingEngine
      *
      * 1. Any flight to their destination wins outright (is_terminus) - the first one, so this flight when it is one.
      * 2. A connection always means at least one more flight after it, so one is only taken while that still fits in
-     *    config('passengers.max_hops') flights. With 2, anyone who has flown once must be on a flight to their
+     *    config('passengers.max_hops') flights. With 3, anyone who has flown twice must be on a flight to their
      *    destination. Without this a passenger finding a real (but wrong-direction) connection at every stop could
      *    ride any number of flights, since no decision plans more than one flight ahead.
      * 3. A destination normally served direct - a Tier 1 to Tier 1 pair, or config('passengers.direct_flight_threshold')
@@ -301,11 +309,14 @@ class PassengerBoardingEngine
      *    edge to a hub inherits that hub's whole reach and scores as a connection - e.g. YMML->YMHB once carried 189
      *    passengers bound all over the world, because Hobart's real link to Sydney "proves" a route almost anywhere.
      *    A stop with no coordinates on record is kept: unknown isn't evidence of being farther away.
-     * 6. Scored by the strongest onward route from where it lands to the destination, within the flights left after
-     *    it, made only of legs that clear min_connection_flights and never back through here
-     *    (TrafficGraphService::onwardConnectionMatrix) - the highest wins, ties going to the busier (lower) tier. A
-     *    score of 0 means no such route: the passenger waits rather than guessing, and ExpireStrandedPassengers
-     *    strands anyone whose destination is unreachable anyway.
+     * 6. Ranked by the fewest flights still needed after it - a stop with a direct route on (flown at least
+     *    min_connection_flights times their way) beats one that needs another stop, even if the trip was generated
+     *    as a two-stop - then by the chance of getting there from where it lands (TrafficGraphService::legChance,
+     *    onwardChanceMatrix: every leg flown at least min_connection_flights times, never back through here), ties
+     *    going to the busier (lower) tier. No route on at all means the passenger waits rather than guessing, and
+     *    ExpireStrandedPassengers strands anyone whose destination is unreachable anyway.
+     * 7. Waiting is a choice too: a connection is only taken if its chance beats waiting here for a direct flight
+     *    (the direct route's legChance).
      *
      * @param  array<int, array{session_id: int, callsign: string, arr: string, this: bool, flights: int, tier: ?int, connect: ?string}>  $candidates
      * @param  Collection<string, Airport>  $airports
@@ -381,24 +392,37 @@ class PassengerBoardingEngine
             return $group(null, 'all_farther', "Every possible connection lands farther from {$destination} than {$current} is.", false, $scores);
         }
 
-        $onward = $this->onwardMatrices[$hopsLeft] ??= $this->trafficGraph->onwardConnectionMatrix($current, $hopsLeft);
+        $onward = $this->onwardMatrices[$hopsLeft] ??= $this->trafficGraph->onwardChanceMatrix($current, $hopsLeft);
+        $edges = $this->trafficGraph->edgeWeights();
+        $minConnectionFlights = config('passengers.min_connection_flights');
         $best = [];
-        $bestScore = 0;
+        $bestRank = null;
 
         foreach ($closer as $candidate) {
-            $score = (int) ($onward[$candidate['arr']][$destination] ?? 0);
-            $scores[] = ['session_id' => $candidate['session_id'], 'score' => $score];
+            // Flights still needed after this one: 1 if a direct route on clears the minimum, else 2 (or more) via
+            // another stop. The chance is of that route - fewer flights first, then the likelier.
+            $directOnward = (int) ($edges[$candidate['arr']][$destination] ?? 0);
+            [$needed, $chance] = $directOnward >= $minConnectionFlights
+                ? [1, TrafficGraphService::legChance($directOnward)]
+                : [2, (float) ($onward[$candidate['arr']][$destination] ?? 0)];
 
-            if ($score > $bestScore) {
+            $scores[] = ['session_id' => $candidate['session_id'], 'chance' => round($chance * 100, 1), 'flights' => $chance > 0 ? $needed : null];
+
+            if ($chance <= 0) {
+                continue;
+            }
+
+            $rank = [-$needed, round($chance, 4)];
+
+            if ($bestRank === null || $rank > $bestRank) {
                 $best = [$candidate];
-                $bestScore = $score;
-            } elseif ($score === $bestScore && $score > 0) {
+                $bestRank = $rank;
+            } elseif ($rank === $bestRank) {
                 $best[] = $candidate;
             }
         }
 
         if ($best === []) {
-            $minConnectionFlights = config('passengers.min_connection_flights');
             $onwardText = $hopsLeft === 1
                 ? "a direct flight on to {$destination} (flown at least {$minConnectionFlights} times in 8 weeks)"
                 : "a route on to {$destination} within {$hopsLeft} flights";
@@ -406,11 +430,24 @@ class PassengerBoardingEngine
             return $group(null, 'no_onward_route', "None of the stops a flight here lands at has {$onwardText}.", false, $scores);
         }
 
+        [$needed, $bestChance] = [-$bestRank[0], $bestRank[1]];
+        $bestPercent = round($bestChance * 100);
+
+        // Holding out: waiting here for a direct flight is likelier to get them there than this connection
+        $directChance = TrafficGraphService::legChance((int) $directWeight);
+
+        if ($directChance >= $bestChance) {
+            $directPercent = round($directChance * 100);
+
+            return $group(null, 'holds_for_direct', "Waiting for a direct flight ({$directWeight} {$current}–{$destination} in 8 weeks, {$directPercent}% likely) beats the best connection ({$bestPercent}%).", false, $scores);
+        }
+
         usort($best, fn (array $a, array $b) => ($a['tier'] ?? 5) <=> ($b['tier'] ?? 5));
         $pick = $best[0];
         $tieNote = count($best) > 1 ? ', tied with '.(count($best) - 1).' other(s) and picked for being the busier airport' : '';
+        $then = $needed === 1 ? "a direct flight on to {$destination}" : "a route on to {$destination} via another stop";
 
-        return $group($pick, 'connection', "Connects via {$pick['arr']} on {$pick['callsign']}: strongest onward route to {$destination} ({$bestScore}){$tieNote}.", false, $scores);
+        return $group($pick, 'connection', "Connects via {$pick['arr']} on {$pick['callsign']}, then {$then}: {$bestPercent}% likely to get there{$tieNote}.", false, $scores);
     }
 
     /** @param  array<int, array{arr: string, connect: ?string}>  $candidates */

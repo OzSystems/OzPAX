@@ -96,13 +96,13 @@ class TrafficGraphService
     // be routed to.
     private const UNKNOWN_AERODROME_ICAO = 'ZZZZ';
 
-    private const EDGE_CACHE_KEY = 'traffic-graph:edge-weights:v5';
+    private const EDGE_CACHE_KEY = 'traffic-graph:edge-weights:v6';
 
-    private const MATRIX_CACHE_KEY = 'traffic-graph:widest-path:v5';
+    private const MATRIX_CACHE_KEY = 'traffic-graph:widest-path:v6';
 
-    private const HOP_MATRIX_CACHE_KEY = 'traffic-graph:widest-path-by-hop:v5';
+    private const HOP_MATRIX_CACHE_KEY = 'traffic-graph:widest-path-by-hop:v6';
 
-    private const HOP_ELIGIBLE_CACHE_KEY = 'traffic-graph:hop-eligible-icaos:v5';
+    private const HOP_ELIGIBLE_CACHE_KEY = 'traffic-graph:hop-eligible-icaos:v6';
 
     /** @var array<string, array<string, int>>|null */
     private ?array $edgeWeights = null;
@@ -116,7 +116,7 @@ class TrafficGraphService
     /** @var array<string, true>|null */
     private ?array $hopEligibleIcaos = null;
 
-    /** @var array<string, array<string, array<string, int>>> onwardConnectionMatrix results, by excluded airport and hops */
+    /** @var array<string, array<string, array<string, float>>> onwardChanceMatrix results, by excluded airport and hops */
     private array $onward = [];
 
     /** @var array<string, array{0: float, 1: float}>|null Airport coordinates, for the closer-to-destination rule */
@@ -236,25 +236,40 @@ class TrafficGraphService
     }
 
     /**
-     * Widest paths onward from an intermediate stop, for scoring a
-     * connection the boarding engine is about to put a passenger on: once
-     * they're off at the stop, EVERY remaining leg is a connection they have
-     * to catch, so every edge here (the first one out of the stop included)
-     * must clear config('passengers.min_connection_flights'). Paths are
-     * capped at $maxHops legs (whatever's left of the passenger's
-     * config('passengers.max_hops') budget after the leg being boarded), and
-     * $exclude (the airport the passenger is leaving) is never a waypoint -
-     * see widestPathMatrixExcluding.
-     *
-     * @return array<string, array<string, int>>
+     * The chance a passenger waiting for one leg sees a flight on it before they give up: a leg flown $flights times
+     * in the trailing window (CalculateAirportTiers::WINDOW_WEEKS) averages $flights * expiry_days / window days
+     * flights in the expiry_days they'll wait, and the chance of at least one is 1 - e^-that. 10 flights in 8 weeks
+     * is about 71%, 20 about 92%, 40 about 99%.
      */
-    public function onwardConnectionMatrix(string $exclude, int $maxHops): array
+    public static function legChance(int $flights): float
     {
-        return $this->onward[$exclude.'|'.$maxHops] ??= $this->computeOnwardConnectionMatrix($exclude, $maxHops);
+        if ($flights <= 0) {
+            return 0.0;
+        }
+
+        $waitDays = (float) config('passengers.expiry_days');
+        $windowDays = CalculateAirportTiers::WINDOW_WEEKS * 7;
+
+        return 1 - exp(-$flights * $waitDays / $windowDays);
     }
 
-    /** @return array<string, array<string, int>> */
-    private function computeOnwardConnectionMatrix(string $exclude, int $maxHops): array
+    /**
+     * The best chance of getting on from each stop to each destination within $maxHops more flights: every leg
+     * there is a connection the passenger has to catch, so every one (the first out of the stop included) must clear
+     * config('passengers.min_connection_flights'), and a route's chance is its legs' chances (legChance) multiplied.
+     * $maxHops is whatever's left of the passenger's config('passengers.max_hops') after the flight being boarded;
+     * $exclude (the airport they're leaving) is never a stop. Each stop on a route is closer to the destination than
+     * the one before (see extendByOneHop).
+     *
+     * @return array<string, array<string, float>>
+     */
+    public function onwardChanceMatrix(string $exclude, int $maxHops): array
+    {
+        return $this->onward[$exclude.'|'.$maxHops] ??= $this->computeOnwardChanceMatrix($exclude, $maxHops);
+    }
+
+    /** @return array<string, array<string, float>> */
+    private function computeOnwardChanceMatrix(string $exclude, int $maxHops): array
     {
         $minConnectionFlights = config('passengers.min_connection_flights');
         $edges = [];
@@ -262,12 +277,19 @@ class TrafficGraphService
         foreach ($this->edgeWeights() as $from => $outEdges) {
             foreach ($outEdges as $to => $weight) {
                 if ($weight >= $minConnectionFlights) {
-                    $edges[$from][$to] = $weight;
+                    $edges[$from][$to] = self::legChance($weight);
                 }
             }
         }
 
-        return $this->computeWidestPathMatrix($edges, $exclude, $maxHops);
+        $dist = $edges;
+        $hopEligible = $this->hopEligibleIcaos();
+
+        for ($hop = 2; $hop <= $maxHops; $hop++) {
+            $dist = $this->extendByOneHop($dist, $edges, $hopEligible, $exclude, multiply: true);
+        }
+
+        return $dist;
     }
 
     /**
@@ -434,7 +456,7 @@ class TrafficGraphService
      * widestPathMatrixExcluding) - it can still appear as a path's starting
      * node or as a destination, just never as a waypoint in between.
      * $maxHops overrides config('passengers.max_hops') (see
-     * onwardConnectionMatrix).
+     * onwardChanceMatrix).
      *
      * @param  array<string, array<string, int>>  $edges
      * @return array<string, array<string, int>>
@@ -498,65 +520,56 @@ class TrafficGraphService
     }
 
     /**
-     * One relaxation step of the bounded widest-path search: extends every
-     * path in $dist (built from at most N-1 edges) by exactly one more
-     * edge, returning the widest-path matrix for at most N edges - carrying
-     * forward shorter paths unchanged (extending is never forced) is what
-     * keeps a direct or short connection from being displaced by a longer
-     * one that happens to still qualify.
+     * One relaxation step of the bounded widest-path search: puts one more leg in FRONT of every path in $dist
+     * (built from at most N-1 edges), returning the widest-path matrix for at most N edges - carrying forward
+     * shorter paths unchanged (extending is never forced) is what keeps a direct or short connection from being
+     * displaced by a longer one that happens to still qualify.
      *
-     * $hopEligible restricts which nodes may ever serve as the extending
-     * pivot ($mid) - an airport below config('passengers.hop_min_tier')
-     * never counts as a real connecting point (see class docblock), even
-     * though it remains valid as $dist's own starting node or as a final
-     * destination.
+     * Paths grow from the destination end, i -> stop + (stop -> ... -> j), so every stop is checked against the
+     * final destination j, exactly as boarding checks it at each airport along the way
+     * (PassengerBoardingEngine::decideGroup): each stop must be closer to j than the airport before it. Growing
+     * from the other end would only ever compare against the end of the path so far.
      *
-     * Both $viaMid (the path so far) and $midToJ (the edge being added)
-     * must clear config('passengers.min_connection_flights') - see class
-     * docblock. $viaMid is a widest-path value, the weakest edge on the
-     * path so far, so checking it covers every earlier edge at once,
-     * including the first leg, which stops being a direct flight the moment
-     * a connection is added after it.
+     * $hopEligible restricts which airports may ever be a stop - one below config('passengers.hop_min_tier') never
+     * counts as a real connecting point (see class docblock), though it remains valid as a path's start or final
+     * destination. $excludeMid is never a stop either (see onwardChanceMatrix).
+     *
+     * Both the leg added ($iToStop) and the path it joins ($stopToJ) must clear
+     * config('passengers.min_connection_flights'). $stopToJ is a widest-path value, the weakest leg on that path,
+     * so checking it covers every later leg at once, including its last, which stops being a direct flight the
+     * moment a leg is put in front of it.
      *
      * @param  array<string, array<string, int>>  $dist
      * @param  array<string, array<string, int>>  $edges
+     *                                                    With $multiply, values are chances (onwardChanceMatrix) and a route's is its legs' multiplied, not its weakest.
      * @param  array<string, true>  $hopEligible
-     * @return array<string, array<string, int>>
+     * @return array<string, array<string, int|float>>
      */
-    private function extendByOneHop(array $dist, array $edges, array $hopEligible, ?string $excludeMid = null, bool $carry = true): array
+    private function extendByOneHop(array $dist, array $edges, array $hopEligible, ?string $excludeMid = null, bool $carry = true, bool $multiply = false): array
     {
         // Without $carry, only paths exactly one leg longer than $dist's
         $next = $carry ? $dist : [];
-        $minConnectionFlights = config('passengers.min_connection_flights');
+        // With $multiply the values are chances (onwardChanceMatrix), already only of legs that clear the minimum
+        $minConnectionFlights = $multiply ? 0 : config('passengers.min_connection_flights');
 
-        foreach ($edges as $mid => $outEdges) {
-            if ($mid === $excludeMid || ! isset($hopEligible[$mid])) {
-                continue;
-            }
-
-            foreach ($dist as $i => $viaMidRow) {
-                if ($i === $mid) {
+        foreach ($edges as $i => $outEdges) {
+            foreach ($outEdges as $stop => $iToStop) {
+                if ($stop === $i || $stop === $excludeMid || $iToStop < $minConnectionFlights || ! isset($hopEligible[$stop])) {
                     continue;
                 }
 
-                $viaMid = $viaMidRow[$mid] ?? 0;
-
-                if ($viaMid <= 0 || $viaMid < $minConnectionFlights) {
-                    continue;
-                }
-
-                foreach ($outEdges as $j => $midToJ) {
-                    if ($j === $i || $j === $mid || $midToJ < $minConnectionFlights) {
+                foreach ($dist[$stop] ?? [] as $j => $stopToJ) {
+                    if ($j === $i || $j === $stop || $stopToJ < $minConnectionFlights) {
                         continue;
                     }
 
-                    // A stop must be closer to where they're going than where they are, as boarding requires
-                    // (PassengerBoardingEngine::decideGroup) - otherwise the route exists here but is never flown
-                    if ($this->isFarther($mid, $i, $j)) {
+                    // A stop must be closer to where they're going than where they are, as boarding requires -
+                    // otherwise the route exists here but is never flown
+                    if ($this->isFarther($stop, $i, $j)) {
                         continue;
                     }
 
-                    $candidate = min($viaMid, $midToJ);
+                    $candidate = $multiply ? $iToStop * $stopToJ : min($iToStop, $stopToJ);
 
                     if ($candidate > ($next[$i][$j] ?? 0)) {
                         $next[$i][$j] = $candidate;
