@@ -6,6 +6,7 @@ use App\Models\Airport;
 use App\Models\BoardingDecision;
 use App\Models\FlightSession;
 use App\Models\Passenger;
+use App\Models\User;
 use App\Services\InternationalDestinationRouter;
 use App\Services\ItineraryViability;
 use App\Services\PassengerBoardingEngine;
@@ -32,6 +33,7 @@ class ThreeFlightTripsTest extends TestCase
         'YSSY' => [-33.946, 151.177, 1],
         'YMML' => [-37.669, 144.841, 1],
         'YMAY' => [-36.068, 146.958, 5],
+        'YPKA' => [-20.712, 116.773, 3],
     ];
 
     private int $flightSeq = 0;
@@ -162,6 +164,55 @@ class ThreeFlightTripsTest extends TestCase
         $this->assertSame(['two_stops' => 1], $report['reasons']);
         $this->assertSame(['YPPH', 'YBAS', 'YMML', 'YMAY'], $report['routes']['two_stops']['top'][0]['route']);
         $this->assertSame(0, $report['routes']['connection']['trips']);
+    }
+
+    public function test_a_stops_chance_counts_every_way_on_from_it(): void
+    {
+        // Sydney to Alice Springs via Perth: on from Perth straight there (9 flights, too few to count by itself) or
+        // via Karratha (17 and 44) - whichever turns up first
+        $this->flights('YSSY', 'YPPH', 35);
+        $this->flights('YPPH', 'YBAS', 9);
+        $this->flights('YPPH', 'YPKA', 17);
+        $this->flights('YPKA', 'YBAS', 44);
+        $this->graph();
+
+        $via = app(PassengerOptions::class)->assess('YSSY', 'YBAS', 0)['vias'][0];
+        $this->assertSame('YPPH', $via['icao']);
+        $this->assertFalse($via['direct_onward']);
+        // 1 - (1 - 67.5%)(1 - 87.7%) on from Perth, so better than either way on alone
+        $this->assertSame(96.0, $via['onward_chance']);
+        $this->assertSame(94.8, $via['chance']);
+        $this->assertSame(['flights' => 9, 'chance' => 66.7], $via['direct_on']);
+        $this->assertSame('YPKA', $via['then'][0]['icao']);
+        $this->assertSame(86.6, $via['then'][0]['chance']);
+
+        // The report: a two-stop trip (Perth's direct route on is too thin to count), at Perth's 94.8%, with both ways on
+        $this->waitingPassenger('YSSY', 'YBAS');
+        $report = app(ItineraryViability::class)->report();
+        $row = $report['routes']['two_stops']['top'][0];
+        $this->assertSame(94.8, $row['chance']);
+        $this->assertSame(['straight to YBAS', 'via YPKA'], array_column($row['ways'], 'route'));
+        $this->assertSame(94.8, $report['average_chance']);
+        $this->assertSame(1, $report['chance_bands']['90']);
+
+        $this->actingAs(User::fromAccount([
+            'cid' => 1234567, 'active' => true, 'roles' => ['Member'], 'attributes' => ['view passenger console'],
+            'name' => ['first' => 'Test', 'short' => 'Test M', 'full' => 'Test M 1234567'],
+        ]))->get('/console/viability')->assertOk()
+            ->assertSee('Chance of getting there')
+            ->assertSee('via YPKA')
+            ->assertSee('94.8%');
+    }
+
+    public function test_a_rarely_flown_way_on_alone_never_makes_a_stop_worth_flying_to(): void
+    {
+        $this->flights('YSSY', 'YPPH', 35);
+        $this->flights('YPPH', 'YBAS', 9);
+        $this->graph();
+
+        $options = app(PassengerOptions::class)->assess('YSSY', 'YBAS', 0);
+        $this->assertSame([], $options['vias']);
+        $this->assertSame(['no_onward_route' => 1], $options['ruled_out']);
     }
 
     private function graph(): TrafficGraphService

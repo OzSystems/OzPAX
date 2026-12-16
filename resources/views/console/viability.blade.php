@@ -3,6 +3,19 @@
 @php
     $verdictLabels = ['viable' => 'Can get there', 'at_risk' => 'At risk', 'not_viable' => 'Can’t get there'];
     $verdictPills = ['viable' => 'good', 'at_risk' => 'warn', 'not_viable' => 'bad'];
+    // Can get there, by how many flights: a shade of green each (the bar and the reasons)
+    $stages = [
+        'direct' => ['label' => 'Straight there', 'reasons' => ['direct', 'final_flight']],
+        'one_stop' => ['label' => 'One stop', 'reasons' => ['connection']],
+        'two_stops' => ['label' => 'Two stops', 'reasons' => ['two_stops']],
+    ];
+    $stageOf = ['direct' => 'direct', 'final_flight' => 'direct', 'connection' => 'one_stop', 'two_stops' => 'two_stops'];
+    $barParts = [];
+    foreach ($stages as $stage => $info) {
+        $barParts[] = ['class' => 'stage-'.$stage, 'label' => $info['label'], 'n' => array_sum(array_intersect_key($report['reasons'], array_flip($info['reasons'])))];
+    }
+    $barParts[] = ['class' => 'warn', 'label' => 'At risk', 'n' => $report['verdicts']['at_risk']];
+    $barParts[] = ['class' => 'bad', 'label' => 'Can’t get there', 'n' => $report['verdicts']['not_viable']];
     $ruledOutLabels = [
         'international' => 'International airport',
         'below_hop_tier' => 'Too quiet to connect at (below Tier '.$report['rules']['hop_min_tier'].')',
@@ -34,11 +47,16 @@
             @endforeach
         </div>
 
-        <div class="viability-bar" role="img" aria-label="{{ $report['share']['viable'] }}% can get there, {{ $report['share']['at_risk'] }}% at risk, {{ $report['share']['not_viable'] }}% can’t">
-            @foreach ($report['verdicts'] as $verdict => $n)
-                @if ($n > 0)
-                    <span class="{{ $verdictPills[$verdict] }}" style="flex: {{ $n }}" title="{{ $verdictLabels[$verdict] }}: {{ number_format($n) }}"></span>
+        <div class="viability-bar" role="img" aria-label="@foreach ($barParts as $part){{ $part['label'] }} {{ $report['total'] > 0 ? round($part['n'] / $report['total'] * 100, 1) : 0 }}%@if (! $loop->last), @endif @endforeach">
+            @foreach ($barParts as $part)
+                @if ($part['n'] > 0)
+                    <span class="{{ $part['class'] }}" style="flex: {{ $part['n'] }}" title="{{ $part['label'] }}: {{ number_format($part['n']) }}"></span>
                 @endif
+            @endforeach
+        </div>
+        <div class="bar-key">
+            @foreach ($barParts as $part)
+                <span><i class="{{ $part['class'] }}"></i>{{ $part['label'] }} · {{ number_format($part['n']) }} ({{ $report['total'] > 0 ? round($part['n'] / $report['total'] * 100, 1) : 0 }}%)</span>
             @endforeach
         </div>
 
@@ -59,18 +77,33 @@
             <p class="muted">{{ number_format($report['generator_disagrees']) }} failing passengers are on trips the generator wouldn’t make today, all generated more than {{ $report['recent_hours'] }} hours ago: under older rules, or before the traffic changed.</p>
         @endif
 
+        <h2>Chance of getting there</h2>
+        <p class="muted">Each passenger’s chance of reaching their destination before they give up ({{ config('passengers.expiry_days') }} days), counting every way: waiting for a direct flight, and flying to any stop - each counting every way on from it. A leg’s chance comes from how often it was flown their way in the last 8 weeks.</p>
+        <div class="grid">
+            <div class="stat card"><div class="label">Average</div><div class="value">{{ $report['average_chance'] }}%</div><div class="muted">across every passenger</div></div>
+            @foreach (\App\Services\ItineraryViability::CHANCE_BANDS as $floor => $label)
+                @php $inBand = $report['chance_bands'][$floor] ?? 0; @endphp
+                <div class="stat card">
+                    <div class="label"><span class="pill {{ $floor >= 90 ? 'stage-direct' : ($floor >= 70 ? 'stage-one_stop' : ($floor >= 40 ? 'warn' : 'bad')) }}">{{ $label }}</span></div>
+                    <div class="value">{{ $report['total'] > 0 ? round($inBand / $report['total'] * 100, 1) : 0 }}%</div>
+                    <div class="muted">{{ number_format($inBand) }} passengers</div>
+                </div>
+            @endforeach
+        </div>
+
         <h2>Why</h2>
         <div class="table-scroll">
             <table>
-                <thead><tr><th>Reason</th><th></th><th class="num">Passengers</th><th class="num">Share</th></tr></thead>
+                <thead><tr><th>Reason</th><th></th><th class="num">Passengers</th><th class="num">Share</th><th class="num">Average chance</th></tr></thead>
                 <tbody>
                     @foreach ($report['reasons'] as $reason => $n)
                         @php $verdict = in_array($reason, ['direct', 'connection', 'two_stops', 'final_flight'], true) ? 'viable' : ($reason === 'thin_direct' ? 'at_risk' : 'not_viable'); @endphp
                         <tr>
                             <td><strong>{{ \App\Services\ItineraryViability::REASONS[$reason] }}</strong><div class="muted reason-detail">{{ \App\Services\ItineraryViability::explain($reason) }}</div></td>
-                            <td><span class="pill {{ $verdictPills[$verdict] }}">{{ $verdictLabels[$verdict] }}</span></td>
+                            <td><span class="pill {{ isset($stageOf[$reason]) ? 'stage-'.$stageOf[$reason] : $verdictPills[$verdict] }}">{{ isset($stageOf[$reason]) ? $stages[$stageOf[$reason]]['label'] : $verdictLabels[$verdict] }}</span></td>
                             <td class="num">{{ number_format($n) }}</td>
                             <td class="num">{{ round($n / $report['total'] * 100, 1) }}%</td>
+                            <td class="num">{{ $report['chance_by_reason'][$reason] ?? 0 }}%</td>
                         </tr>
                     @endforeach
                 </tbody>
@@ -88,7 +121,7 @@
                     <div class="stat card"><div class="label">Distinct trips</div><div class="value">{{ number_format($section['trips']) }}</div></div>
                     <div class="stat card"><div class="label">Average chance of getting there</div><div class="value">{{ $section['average_chance'] }}%</div><div class="muted">by each trip’s best route</div></div>
                 </div>
-                <p class="muted">The {{ count($section['top']) }} biggest trips, each with the best route boarding would take: fewest flights first, then the likeliest. The chance is of every leg getting a flight within {{ config('passengers.expiry_days') }} days, from flights their way in the last 8 weeks.</p>
+                <p class="muted">The {{ count($section['top']) }} biggest trips, each with the best route boarding would take: fewest flights first, then the likeliest. The chance is of getting there through that stop, counting every way on from it (each listed with its own chance): at least one of them getting a flight on every leg within {{ config('passengers.expiry_days') }} days, from flights their way in the last 8 weeks.</p>
                 <div class="table-scroll">
                     <table>
                         <thead>
@@ -96,7 +129,8 @@
                                 <th>Trip</th>
                                 <th>Best route</th>
                                 <th>Flights on each leg</th>
-                                <th class="num">Chance</th>
+                                <th class="num">Chance (every way on)</th>
+                                <th>Every way on from the stop</th>
                                 <th class="num">Routes</th>
                                 <th class="num">Passengers</th>
                                 <th>Example</th>
@@ -109,6 +143,11 @@
                                     <td class="mono">{{ implode(' → ', $row['route']) }}</td>
                                     <td class="mono">{{ implode(' · ', $row['legs']) }}</td>
                                     <td class="num"><span class="pill {{ $row['chance'] >= 70 ? 'good' : ($row['chance'] >= 40 ? 'warn' : 'bad') }}">{{ $row['chance'] }}%</span></td>
+                                    <td>
+                                        @foreach ($row['ways'] as $way)
+                                            <div class="{{ $way['weak'] ? 'muted' : '' }}">{{ $way['route'] }} <span class="mono">({{ implode(' · ', $way['flights']) }})</span> · {{ $way['chance'] }}%@if ($way['weak']) <span class="muted">rarely flown</span>@endif</div>
+                                        @endforeach
+                                    </td>
                                     <td class="num">{{ $row['options'] }}</td>
                                     <td class="num">{{ number_format($row['passengers']) }}@if ($row['boarded'] > 0) <span class="muted">({{ $row['boarded'] }} boarded)</span>@endif</td>
                                     <td><a href="{{ route('console.passenger', $row['sample_id']) }}">#{{ $row['sample_id'] }}</a></td>
@@ -233,7 +272,16 @@
 
     <style>
         .viability-bar { display: flex; height: 14px; border-radius: 999px; overflow: hidden; margin: 14px 0 6px; background: var(--rule); }
-        .viability-bar span.good { background: var(--good); }
+        .viability-bar span.stage-direct, .bar-key i.stage-direct { background: #14532d; }
+        .viability-bar span.stage-one_stop, .bar-key i.stage-one_stop { background: #2f9e5b; }
+        .viability-bar span.stage-two_stops, .bar-key i.stage-two_stops { background: #86d9a4; }
+        .bar-key i.warn { background: var(--warn); }
+        .bar-key i.bad { background: var(--bad); }
+        .bar-key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+        .bar-key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+        .pill.stage-direct { background: #14532d; color: #fff; }
+        .pill.stage-one_stop { background: #2f9e5b; color: #fff; }
+        .pill.stage-two_stops { background: #c9f0d6; color: #14532d; }
         .viability-bar span.warn { background: var(--warn); }
         .viability-bar span.bad { background: var(--bad); }
         .notice { margin-top: 14px; border-color: #f2c9c4; background: #fdf4f3; line-height: 1.55; }

@@ -56,7 +56,7 @@ class PassengerOptions
             $stops[$via['icao']] = true;
             $legPairs[$current.'>'.$via['icao']] = true;
 
-            if ($via['direct_onward']) {
+            if ($via['direct_on'] !== null) {
                 $legPairs[$via['icao'].'>'.$destination] = true;
             }
 
@@ -145,7 +145,6 @@ class PassengerOptions
         };
 
         $international = $this->international ??= InternationalDestination::pluck('icao')->flip()->all();
-        $onward = $hopsLeft >= 1 ? $this->graph->onwardChanceMatrix($current, $hopsLeft) : [];
         $currentDistance = $this->distance($current, $destination, $airports);
         $directChance = TrafficGraphService::legChance($directFlights);
 
@@ -162,10 +161,11 @@ class PassengerOptions
             $distance = $this->distance($via, $destination, $airports);
             $secondLeg = (int) ($edges[$via][$destination] ?? 0);
 
-            // As boarding ranks it (PassengerBoardingEngine::decideGroup): a direct route on first, else via another stop
-            [$needed, $onwardChance] = $secondLeg >= $minConnectionFlights
-                ? [1, TrafficGraphService::legChance($secondLeg)]
-                : [2, (float) ($onward[$via][$destination] ?? 0)];
+            // As boarding ranks it (PassengerBoardingEngine::decideGroup): a direct route on first, else via another
+            // stop - then the likelier, counting every way on from the stop
+            $needed = $secondLeg >= $minConnectionFlights ? 1 : 2;
+            $ways = $hopsLeft >= 1 ? $this->graph->waysOn($via, $destination, $hopsLeft, $current) : null;
+            $onwardChance = $ways !== null && $ways['qualifies'] ? $ways['chance'] : 0.0;
 
             $reason = match (true) {
                 isset($international[$via]) => 'international',
@@ -183,30 +183,34 @@ class PassengerOptions
                 continue;
             }
 
+            $firstChance = TrafficGraphService::legChance((int) $flights);
+
             $vias[] = [
                 'icao' => $via,
                 'tier' => $airports->get($via)?->tier,
                 'first_leg' => (int) $flights,
                 'second_leg' => $secondLeg,
                 'flights_after' => $needed,
+                'direct_onward' => $needed === 1,
+                // Every way on from the stop counted (TrafficGraphService::waysOn)
                 'onward_chance' => round($onwardChance * 100, 1),
-                // Of the whole route from here: the first leg's chance too
-                'chance' => round(TrafficGraphService::legChance((int) $flights) * $onwardChance * 100, 1),
+                // Of getting there from here: the first leg's chance too
+                'chance' => round($firstChance * $onwardChance * 100, 1),
+                // Each way on as a route of its own, with its chance from here: straight on (if ever flown - however
+                // few, boarding takes it), then each second stop
+                'direct_on' => $secondLeg > 0 ? ['flights' => $secondLeg, 'chance' => round($firstChance * TrafficGraphService::legChance($secondLeg) * 100, 1)] : null,
+                'then' => array_map(fn (array $stop) => [
+                    'icao' => $stop['icao'],
+                    'tier' => $airports->get($stop['icao'])?->tier,
+                    'leg' => $stop['leg'],
+                    'last_leg' => $stop['last_leg'],
+                    'chance' => round($firstChance * $stop['chance'] * 100, 1),
+                ], $ways['stops'] ?? []),
             ];
         }
 
         // Boarding's order: fewest flights still needed, then the likeliest
         usort($vias, fn (array $a, array $b) => [$a['flights_after'], $b['onward_chance']] <=> [$b['flights_after'], $a['onward_chance']]);
-
-        // How each stop leads on: straight to the destination, and - with two flights left after the first - via a
-        // second stop, by the same rules, measured from the first stop
-        foreach ($vias as &$via) {
-            $via['direct_onward'] = $via['flights_after'] === 1;
-            $via['then'] = $hopsLeft >= 2
-                ? $this->secondStops($via['icao'], $current, $destination, $edges, $international, $airports, $via['first_leg'])
-                : [];
-        }
-        unset($via);
 
         // Holding out for a direct flight (or out of flights): no stop is an option at all
         if ($connectionsBlocked !== null) {
@@ -226,52 +230,6 @@ class PassengerOptions
             'vias' => $vias,
             'ruled_out' => $ruledOut,
         ];
-    }
-
-    /**
-     * Second stops from $first on to $destination: each one an airport boarding would connect at from $first - not
-     * where they started, not international, busy enough, both legs flown at least min_connection_flights times
-     * their way, and closer to the destination than $first - with a direct route on from it.
-     *
-     * @param  array<string, array<string, int>>  $edges
-     * @param  array<string, true>  $international
-     * @param  Collection<string, Airport>  $airports
-     * @return array<int, array{icao: string, tier: ?int, leg: int, last_leg: int, chance: float}>
-     */
-    private function secondStops(string $first, string $current, string $destination, array $edges, array $international, Collection $airports, int $firstLeg): array
-    {
-        $min = (int) config('passengers.min_connection_flights');
-        $firstDistance = $this->distance($first, $destination, $airports);
-        $stops = [];
-
-        foreach ($edges[$first] ?? [] as $stop => $leg) {
-            $stop = (string) $stop;
-            $lastLeg = (int) ($edges[$stop][$destination] ?? 0);
-
-            if (in_array($stop, [$current, $destination, $first], true) || isset($international[$stop])
-                || ! $this->graph->isHopEligible($stop) || $leg < $min || $lastLeg < $min) {
-                continue;
-            }
-
-            $distance = $this->distance($stop, $destination, $airports);
-
-            if ($firstDistance !== null && $distance !== null && $distance >= $firstDistance) {
-                continue;
-            }
-
-            $stops[] = [
-                'icao' => $stop,
-                'tier' => $airports->get($stop)?->tier,
-                'leg' => (int) $leg,
-                'last_leg' => $lastLeg,
-                // Of the whole route from where the passenger is now
-                'chance' => round(TrafficGraphService::legChance($firstLeg) * TrafficGraphService::legChance((int) $leg) * TrafficGraphService::legChance($lastLeg) * 100, 1),
-            ];
-        }
-
-        usort($stops, fn (array $a, array $b) => $b['chance'] <=> $a['chance']);
-
-        return $stops;
     }
 
     /** @param  Collection<string, Airport>  $airports */

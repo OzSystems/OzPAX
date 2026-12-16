@@ -36,15 +36,6 @@ use Throwable;
  */
 class PassengerBoardingEngine
 {
-    /**
-     * onwardChanceMatrix results for the boarding lock in progress,
-     * keyed by hops left - every waiting passenger in one lock shares a
-     * current airport, so only the hop budget differs between them.
-     *
-     * @var array<int, array<string, array<string, float>>>
-     */
-    private array $onwardMatrices = [];
-
     public function __construct(
         private readonly TrafficGraphService $trafficGraph,
     ) {}
@@ -107,7 +98,6 @@ class PassengerBoardingEngine
 
         if ($waiting->isNotEmpty()) {
             $candidates = $this->buildCandidatePool($session, $reroutedDep, $reroutedArr, $router, $airportRecords);
-            $this->onwardMatrices = [];
 
             $airports = Airport::whereIn('icao', array_unique([
                 $reroutedDep,
@@ -311,9 +301,10 @@ class PassengerBoardingEngine
      *    A stop with no coordinates on record is kept: unknown isn't evidence of being farther away.
      * 6. Ranked by the fewest flights still needed after it - a stop with a direct route on (flown at least
      *    min_connection_flights times their way) beats one that needs another stop, even if the trip was generated
-     *    as a two-stop - then by the chance of getting there from where it lands (TrafficGraphService::legChance,
-     *    onwardChanceMatrix: every leg flown at least min_connection_flights times, never back through here), ties
-     *    going to the busier (lower) tier. No route on at all means the passenger waits rather than guessing, and
+     *    as a two-stop - then by the chance of getting there from where it lands, counting every way on from there
+     *    (TrafficGraphService::waysOn: a direct flight on at any count, and each next stop that passes these rules,
+     *    never back through here), ties going to the busier (lower) tier. A stop needs at least one way on with every
+     *    leg flown at least min_connection_flights times to count at all. No route on at all means the passenger waits rather than guessing, and
      *    ExpireStrandedPassengers strands anyone whose destination is unreachable anyway.
      * 7. Waiting is a choice too: a connection is only taken if its chance beats waiting here for a direct flight
      *    (the direct route's legChance).
@@ -392,7 +383,6 @@ class PassengerBoardingEngine
             return $group(null, 'all_farther', "Every possible connection lands farther from {$destination} than {$current} is.", false, $scores);
         }
 
-        $onward = $this->onwardMatrices[$hopsLeft] ??= $this->trafficGraph->onwardChanceMatrix($current, $hopsLeft);
         $edges = $this->trafficGraph->edgeWeights();
         $minConnectionFlights = config('passengers.min_connection_flights');
         $best = [];
@@ -400,11 +390,11 @@ class PassengerBoardingEngine
 
         foreach ($closer as $candidate) {
             // Flights still needed after this one: 1 if a direct route on clears the minimum, else 2 (or more) via
-            // another stop. The chance is of that route - fewer flights first, then the likelier.
+            // another stop - fewer flights first, then the likelier, counting every way on from where it lands
             $directOnward = (int) ($edges[$candidate['arr']][$destination] ?? 0);
-            [$needed, $chance] = $directOnward >= $minConnectionFlights
-                ? [1, TrafficGraphService::legChance($directOnward)]
-                : [2, (float) ($onward[$candidate['arr']][$destination] ?? 0)];
+            $needed = $directOnward >= $minConnectionFlights ? 1 : 2;
+            $ways = $this->trafficGraph->waysOn($candidate['arr'], $destination, $hopsLeft, $current);
+            $chance = $ways['qualifies'] ? $ways['chance'] : 0.0;
 
             $scores[] = ['session_id' => $candidate['session_id'], 'chance' => round($chance * 100, 1), 'flights' => $chance > 0 ? $needed : null];
 
@@ -447,7 +437,7 @@ class PassengerBoardingEngine
         $tieNote = count($best) > 1 ? ', tied with '.(count($best) - 1).' other(s) and picked for being the busier airport' : '';
         $then = $needed === 1 ? "a direct flight on to {$destination}" : "a route on to {$destination} via another stop";
 
-        return $group($pick, 'connection', "Connects via {$pick['arr']} on {$pick['callsign']}, then {$then}: {$bestPercent}% likely to get there{$tieNote}.", false, $scores);
+        return $group($pick, 'connection', "Connects via {$pick['arr']} on {$pick['callsign']}, then {$then}: {$bestPercent}% likely to get there, counting every way on from {$pick['arr']}{$tieNote}.", false, $scores);
     }
 
     /** @param  array<int, array{arr: string, connect: ?string}>  $candidates */

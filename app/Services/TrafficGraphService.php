@@ -116,8 +116,8 @@ class TrafficGraphService
     /** @var array<string, true>|null */
     private ?array $hopEligibleIcaos = null;
 
-    /** @var array<string, array<string, array<string, float>>> onwardChanceMatrix results, by excluded airport and hops */
-    private array $onward = [];
+    /** @var array<string, array<string, mixed>> waysOn results, by stop, destination, flights left and where from */
+    private array $ways = [];
 
     /** @var array<string, array{0: float, 1: float}>|null Airport coordinates, for the closer-to-destination rule */
     private ?array $coords = null;
@@ -254,42 +254,63 @@ class TrafficGraphService
     }
 
     /**
-     * The best chance of getting on from each stop to each destination within $maxHops more flights: every leg
-     * there is a connection the passenger has to catch, so every one (the first out of the stop included) must clear
-     * config('passengers.min_connection_flights'), and a route's chance is its legs' chances (legChance) multiplied.
-     * $maxHops is whatever's left of the passenger's config('passengers.max_hops') after the flight being boarded;
-     * $exclude (the airport they're leaving) is never a stop. Each stop on a route is closer to the destination than
-     * the one before (see extendByOneHop).
+     * Every way on from $stop to $destination within $flightsLeft more flights, for a passenger who has just flown
+     * in from $from - and the chance at least one of them gets them there.
      *
-     * @return array<string, array<string, float>>
+     * The ways on: a flight straight there, flown any number of times (boarding takes any flight to a passenger's
+     * destination), and - with two or more flights left - each next stop boarding would connect at: busy enough and
+     * not international (hop_min_tier), a leg flown at least min_connection_flights times their way, closer to the
+     * destination than $stop, not back to $from, and with a way on of its own. A way's chance is its legs' legChance
+     * multiplied; the stop's is the chance not every way fails, 1 - (1 - a)(1 - b)..., treating them as independent.
+     *
+     * A stop only counts as a connection at all (qualifies) if at least one way on clears min_connection_flights on
+     * every leg - a direct flight on flown only a few times adds to the chance but never makes a stop worth flying to
+     * by itself.
+     *
+     * @return array{chance: float, qualifies: bool, direct: int, stops: array<int, array{icao: string, leg: int, last_leg: int, chance: float}>}
      */
-    public function onwardChanceMatrix(string $exclude, int $maxHops): array
+    public function waysOn(string $stop, string $destination, int $flightsLeft, string $from): array
     {
-        return $this->onward[$exclude.'|'.$maxHops] ??= $this->computeOnwardChanceMatrix($exclude, $maxHops);
+        return $this->ways["{$stop}|{$destination}|{$flightsLeft}|{$from}"] ??= $this->computeWaysOn($stop, $destination, $flightsLeft, $from);
     }
 
-    /** @return array<string, array<string, float>> */
-    private function computeOnwardChanceMatrix(string $exclude, int $maxHops): array
+    /** @return array{chance: float, qualifies: bool, direct: int, stops: array<int, array{icao: string, leg: int, last_leg: int, chance: float}>} */
+    private function computeWaysOn(string $stop, string $destination, int $flightsLeft, string $from): array
     {
-        $minConnectionFlights = config('passengers.min_connection_flights');
-        $edges = [];
+        $edges = $this->edgeWeights();
+        $min = (int) config('passengers.min_connection_flights');
+        $direct = (int) ($edges[$stop][$destination] ?? 0);
+        $qualifies = $direct >= $min;
+        $allFail = 1 - self::legChance($direct);
+        $stops = [];
 
-        foreach ($this->edgeWeights() as $from => $outEdges) {
-            foreach ($outEdges as $to => $weight) {
-                if ($weight >= $minConnectionFlights) {
-                    $edges[$from][$to] = self::legChance($weight);
+        if ($flightsLeft >= 2) {
+            $hopEligible = $this->hopEligibleIcaos();
+
+            foreach ($edges[$stop] ?? [] as $next => $leg) {
+                $next = (string) $next;
+
+                if ($next === $from || $next === $stop || $next === $destination || $leg < $min
+                    || ! isset($hopEligible[$next]) || $this->isFarther($next, $stop, $destination)) {
+                    continue;
                 }
+
+                $on = $this->waysOn($next, $destination, $flightsLeft - 1, $stop);
+
+                if (! $on['qualifies']) {
+                    continue;
+                }
+
+                $chance = self::legChance((int) $leg) * $on['chance'];
+                $stops[] = ['icao' => $next, 'leg' => (int) $leg, 'last_leg' => $on['direct'], 'chance' => $chance];
+                $allFail *= 1 - $chance;
+                $qualifies = true;
             }
+
+            usort($stops, fn (array $a, array $b) => $b['chance'] <=> $a['chance']);
         }
 
-        $dist = $edges;
-        $hopEligible = $this->hopEligibleIcaos();
-
-        for ($hop = 2; $hop <= $maxHops; $hop++) {
-            $dist = $this->extendByOneHop($dist, $edges, $hopEligible, $exclude, multiply: true);
-        }
-
-        return $dist;
+        return ['chance' => $qualifies ? 1 - $allFail : 0.0, 'qualifies' => $qualifies, 'direct' => $direct, 'stops' => $stops];
     }
 
     /**
@@ -311,7 +332,7 @@ class TrafficGraphService
     public function refresh(): void
     {
         $this->edgeWeights = $this->computeEdgeWeights();
-        $this->onward = [];
+        $this->ways = [];
         $this->coords = null;
         $this->distances = [];
         $this->hopEligibleIcaos = $this->computeHopEligibleIcaos();
@@ -456,7 +477,7 @@ class TrafficGraphService
      * widestPathMatrixExcluding) - it can still appear as a path's starting
      * node or as a destination, just never as a waypoint in between.
      * $maxHops overrides config('passengers.max_hops') (see
-     * onwardChanceMatrix).
+     * waysOn).
      *
      * @param  array<string, array<string, int>>  $edges
      * @return array<string, array<string, int>>
@@ -532,7 +553,7 @@ class TrafficGraphService
      *
      * $hopEligible restricts which airports may ever be a stop - one below config('passengers.hop_min_tier') never
      * counts as a real connecting point (see class docblock), though it remains valid as a path's start or final
-     * destination. $excludeMid is never a stop either (see onwardChanceMatrix).
+     * destination. $excludeMid is never a stop either (see waysOn).
      *
      * Both the leg added ($iToStop) and the path it joins ($stopToJ) must clear
      * config('passengers.min_connection_flights'). $stopToJ is a widest-path value, the weakest leg on that path,
@@ -541,16 +562,14 @@ class TrafficGraphService
      *
      * @param  array<string, array<string, int>>  $dist
      * @param  array<string, array<string, int>>  $edges
-     *                                                    With $multiply, values are chances (onwardChanceMatrix) and a route's is its legs' multiplied, not its weakest.
      * @param  array<string, true>  $hopEligible
-     * @return array<string, array<string, int|float>>
+     * @return array<string, array<string, int>>
      */
-    private function extendByOneHop(array $dist, array $edges, array $hopEligible, ?string $excludeMid = null, bool $carry = true, bool $multiply = false): array
+    private function extendByOneHop(array $dist, array $edges, array $hopEligible, ?string $excludeMid = null, bool $carry = true): array
     {
         // Without $carry, only paths exactly one leg longer than $dist's
         $next = $carry ? $dist : [];
-        // With $multiply the values are chances (onwardChanceMatrix), already only of legs that clear the minimum
-        $minConnectionFlights = $multiply ? 0 : config('passengers.min_connection_flights');
+        $minConnectionFlights = config('passengers.min_connection_flights');
 
         foreach ($edges as $i => $outEdges) {
             foreach ($outEdges as $stop => $iToStop) {
@@ -569,7 +588,7 @@ class TrafficGraphService
                         continue;
                     }
 
-                    $candidate = $multiply ? $iToStop * $stopToJ : min($iToStop, $stopToJ);
+                    $candidate = min($iToStop, $stopToJ);
 
                     if ($candidate > ($next[$i][$j] ?? 0)) {
                         $next[$i][$j] = $candidate;
