@@ -58,7 +58,8 @@ class PassengerBoardingEngine
         array $airportRecords,
         Carbon $now
     ): bool {
-        $moving = $groundspeed >= config('passengers.taxi_groundspeed_kt');
+        // Pushing back or taxiing (above taxi_groundspeed_kt), or nearly due out
+        $moving = $groundspeed > config('passengers.taxi_groundspeed_kt');
         $nearDeptime = $this->withinDeptimeWindow($plan->deptime ?? null, $now);
 
         if (! $moving && ! $nearDeptime) {

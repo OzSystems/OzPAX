@@ -5,6 +5,7 @@
         @can('developer')
             <meta name="ozpax-developer" content="1">
         @endcan
+        <meta name="ozpax-tier-caps" content="{{ json_encode(config('passengers.tier_caps')) }}">
 
         <style>
             #travelled-panel {
@@ -308,20 +309,29 @@
                 background: rgba(255, 255, 255, 0.03);
             }
 
-            /* Seats filled, as a slim bar under a flight on the ground */
-            .seats {
-                height: 4px;
-                border-radius: 2px;
-                background: rgba(148, 197, 255, 0.12);
-                overflow: hidden;
-                margin: 2px 0 4px;
+            /* Passenger levels in popups: a summary block (see .summary-block), or for each flight on the ground its
+               line, a seats bar split by destination, and the key indented beneath */
+            .load-block {
+                margin-top: 4px;
             }
 
-            .seats span {
-                display: block;
-                height: 100%;
-                border-radius: 2px;
-                background: linear-gradient(90deg, #38bdf8, #fbbf24);
+            .load-block .summary-value {
+                font-size: 20px;
+            }
+
+            .load-flight + .load-flight {
+                margin-top: 10px;
+                padding-top: 8px;
+                border-top: 1px dashed var(--rule);
+            }
+
+            .load-flight .stack {
+                margin: 4px 0;
+            }
+
+            .load-key {
+                padding-left: 10px;
+                font-size: 12px;
             }
 
             .tier-legend {

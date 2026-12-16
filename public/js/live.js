@@ -53,6 +53,19 @@ const PASSENGER_ROUTE_COLOR = '#fbbf24';
 // their options. The endpoints check the role themselves - this only decides what's offered.
 const IS_DEVELOPER = document.querySelector('meta[name="ozpax-developer"]') !== null;
 
+// How many may wait at an airport of each tier (config('passengers.tier_caps')), set by live.blade.php - an
+// airport's gauge fills towards it.
+const TIER_CAPS = JSON.parse(document.querySelector('meta[name="ozpax-tier-caps"]')?.content ?? '{}');
+
+// Passenger levels: a ring gauge on the map (seats taken, or how full an airport's waiting area is), and in popups
+// a summary block whose stacked bar splits the passengers by where they're going. The first colour is for those
+// getting off where a flight lands; the grey part is everyone else beyond the top few.
+const LOAD_COLORS = ['#7dd3fc', '#fbbf24', '#a78bfa', '#34d399', '#f472b6'];
+const LOAD_OTHER_COLOR = '#64748b';
+const SEAT_GAUGE_COLOR = '#7dd3fc';
+const WAITING_GAUGE_COLOR = '#fbbf24';
+const GAUGE_STEPS = 12;
+
 // A passenger's options: the direct route and each connecting stop (see PassengerOptions)
 const OPTION_DIRECT_COLOR = '#FF8A5B';
 
@@ -85,6 +98,57 @@ function loadAircraftIcon(fillColor) {
         img.onload = () => resolve(img);
         img.src = `data:image/svg+xml;base64,${btoa(svg)}`;
     });
+}
+
+// A ring gauge drawn at runtime: a dark disc, a faint track, and an arc that fills clockwise from the top. One
+// image per step (GAUGE_STEPS of them) for each kind, picked per feature by gaugeImage.
+function gaugeImageData(fraction, color) {
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const c = size / 2;
+
+    ctx.beginPath();
+    ctx.arc(c, c, 29, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(5, 13, 26, 0.92)';
+    ctx.fill();
+
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(c, c, 25, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(148, 197, 255, 0.22)';
+    ctx.stroke();
+
+    if (fraction > 0) {
+        ctx.beginPath();
+        ctx.arc(c, c, 25, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fraction);
+        ctx.strokeStyle = color;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+    }
+
+    return ctx.getImageData(0, 0, size, size);
+}
+
+function addGaugeImages() {
+    for (let step = 0; step <= GAUGE_STEPS; step++) {
+        map.addImage(`gauge-seats-${step}`, gaugeImageData(step / GAUGE_STEPS, SEAT_GAUGE_COLOR), { pixelRatio: 2 });
+        map.addImage(`gauge-waiting-${step}`, gaugeImageData(step / GAUGE_STEPS, WAITING_GAUGE_COLOR), { pixelRatio: 2 });
+    }
+}
+
+// The gauge image for count out of whole: at least one step, so anyone at all shows on the ring.
+function gaugeImage(kind, count, whole) {
+    const step = ['max', 1, ['min', GAUGE_STEPS, ['round', ['*', GAUGE_STEPS, ['/', count, ['max', 1, whole]]]]]];
+
+    return ['concat', `gauge-${kind}-`, ['to-string', step]];
+}
+
+// A count short enough for a gauge: 1,234 as 1.2k
+function shortCount(count) {
+    return ['case', ['>=', count, 1000], ['concat', ['to-string', ['/', ['round', ['/', count, 100]], 10]], 'k'], ['to-string', count]];
 }
 
 // Attaches each passenger feature's passengers_json/total onto the matching
@@ -330,24 +394,29 @@ function glide() {
 // to (config('passengers.tier_caps')) waiting passengers, far too many to
 // list individually. Per-passenger click-through lives on the aircraft
 // popup instead, where the list is naturally bounded by real seat counts.
-function passengersSectionHtml(passengersJson, icao) {
+function passengersSectionHtml(passengersJson, icao, tier) {
     if (!passengersJson) {
         return popupSection('Passengers waiting', `<span class="panel-muted">Nobody waiting here</span>`);
     }
 
     const data = JSON.parse(passengersJson);
-    const destinations = (data.byDestination ?? []).sort((a, b) => b.count - a.count);
-    const top = destinations[0]?.count ?? 1;
-    const rows = destinations.slice(0, 8)
-        .map((d) => `<div class="bar-row" style="--share:${Math.round((d.count / top) * 100)}%"><span>→ ${IS_DEVELOPER ? `<a href="#" class="random-pax" data-icao="${esc(icao)}" data-destination="${esc(d.icao)}" title="Open a random passenger going here">${esc(d.icao)}</a>` : esc(d.icao)}${d.tier ? ` <span class="panel-muted">T${d.tier}</span>` : ''}</span><span class="num">${fmt(d.count)}</span></div>`)
-        .join('');
-    const more = destinations.length > 8 ? `<div class="row panel-muted"><span>and ${destinations.length - 8} more destinations</span></div>` : '';
+    const destination = (d) => (IS_DEVELOPER
+        ? `<a href="#" class="random-pax" data-icao="${esc(icao)}" data-destination="${esc(d.icao)}" title="Open a random passenger going here">${esc(d.icao)}</a>`
+        : esc(d.icao)) + (d.tier ? ` <span class="panel-muted">T${d.tier}</span>` : '');
+    const parts = topParts(
+        (data.byDestination ?? []).sort((a, b) => b.count - a.count)
+            .map((d) => ({ label: `Going to ${destination(d)}`, text: `Going to ${d.icao}`, value: d.count })),
+        LOAD_COLORS,
+        (count) => `${count} more destinations`,
+    );
+    const cap = Number(TIER_CAPS[tier] ?? 0);
+    const sub = cap ? `${percent(data.total, cap)}% of the ${fmt(cap)} a Tier ${tier} airport can hold` : '';
 
     const pick = IS_DEVELOPER
         ? `<div class="row"><a href="#" class="random-pax" data-icao="${esc(icao)}">Open a random passenger &#9656;</a></div>`
         : '';
 
-    return popupSection(`Passengers waiting · ${fmt(data.total)}`, rows + more + pick);
+    return popupSection('Passengers waiting', loadBlockHtml({ value: data.total, label: 'waiting', sub, parts, whole: data.total, more: pick }));
 }
 
 // A small "view list" link that opens the full sortable manifest table for
@@ -357,39 +426,87 @@ function manifestLinkHtml(callsign) {
     return `<a href="#" class="manifest-link" data-callsign="${esc(callsign)}">View passenger list &#9656;</a>`;
 }
 
-function seatsBarHtml(filled, capacity) {
-    const share = capacity ? Math.min(100, Math.round((filled / capacity) * 100)) : 0;
-
-    return `<div class="seats" title="${filled} of ${capacity} seats"><span style="width:${share}%"></span></div>`;
+function percent(part, whole) {
+    return whole ? Math.round((part / whole) * 100) : 0;
 }
 
-// For a single on-ground flight: its header line (callsign, destination,
-// seats filled/capacity) plus - once its manifest has locked (see
-// PassengerBoardingEngine) - a destination breakdown of who's actually on
-// board, indented beneath it, and a link to the full sortable list.
-function groundFlightHtml(p) {
-    const manifest = JSON.parse(p.manifest_json ?? '[]');
-    const capacity = p.capacity ?? 0;
-    const header = `<div class="row"><span><strong>${esc(p.callsign)}</strong> <span class="panel-muted">${esc(p.aircraft ?? '?')}</span> → ${esc(p.arr ?? '?')}</span><span class="num">${p.manifest_count ?? 0}/${capacity || '?'}</span></div>`
-        + seatsBarHtml(p.manifest_count ?? 0, capacity);
+// The first few of some counts (already in order), each in its own colour, and the rest as one grey part.
+function topParts(entries, colors, othersLabel) {
+    const parts = entries.slice(0, colors.length).map((e, i) => ({ ...e, color: colors[i] }));
+    const rest = entries.slice(colors.length);
 
-    if (manifest.length === 0) {
-        return `<div class="block">${header}</div>`;
+    if (rest.length > 0) {
+        const label = othersLabel(rest.length);
+        parts.push({ label, text: label, value: rest.reduce((sum, e) => sum + e.value, 0), color: LOAD_OTHER_COLOR });
     }
 
+    return parts;
+}
+
+// Who's on a flight: those getting off where it lands first, then each place they're connecting on to.
+function manifestParts(p) {
     const byDestination = new Map();
-    for (const m of manifest) {
+    for (const m of JSON.parse(p.manifest_json ?? '[]')) {
         byDestination.set(m.destination, (byDestination.get(m.destination) ?? 0) + 1);
     }
 
-    const breakdown = [...byDestination.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .map(([dest, count]) => `<div class="row indent"><span>→ ${esc(dest)}</span><span class="num">${count}</span></div>`)
-        .join('');
+    const off = byDestination.get(p.arr) ?? 0;
+    byDestination.delete(p.arr);
 
-    const link = `<div class="row indent">${manifestLinkHtml(p.callsign)}</div>`;
+    const onward = topParts(
+        [...byDestination.entries()].sort((a, b) => b[1] - a[1])
+            .map(([icao, count]) => ({ label: `Connecting on to ${esc(icao)}`, text: `Connecting on to ${icao}`, value: count })),
+        LOAD_COLORS.slice(1),
+        (count) => `Connecting on to ${count} other airports`,
+    );
 
-    return `<div class="block">${header}${breakdown}${link}</div>`;
+    return [
+        ...(off > 0 ? [{ label: `Getting off at ${esc(p.arr)}`, text: `Getting off at ${p.arr}`, value: off, color: LOAD_COLORS[0] }] : []),
+        ...onward,
+    ];
+}
+
+// A stacked bar of the parts, each as a share of the whole - for a flight the whole is its seats, so what's
+// left of the bar is the empty seats.
+function loadStackHtml(parts, whole) {
+    const share = (value) => (whole ? Math.min(100, (value / whole) * 100) : 0);
+
+    return `<div class="stack" role="img" aria-label="${esc(parts.map((p) => `${p.text} ${fmt(p.value)}`).join(', '))}">`
+        + parts.filter((p) => p.value > 0).map((p) => `<span style="width:${share(p.value)}%;background:${p.color}"></span>`).join('')
+        + `</div>`;
+}
+
+function loadRowsHtml(parts) {
+    return parts.map((p) => `<div class="row"><span>${legendDot(p.color)}${p.label}</span><span class="num">${fmt(p.value)}</span></div>`).join('');
+}
+
+// The summary-block look of the live map's side panel: a big number, what it means, then the bar and its key.
+function loadBlockHtml({ value, label, sub, parts, whole, more = '' }) {
+    return `<div class="summary-block load-block">`
+        + `<span class="summary-value">${fmt(value)}</span><span class="summary-label">${label}</span>`
+        + (sub ? `<div class="summary-sub">${sub}</div>` : '')
+        + loadStackHtml(parts, whole)
+        + loadRowsHtml(parts)
+        + more
+        + `</div>`;
+}
+
+// For a single on-ground flight: its line (callsign, type, destination, seats taken), then the seats as a bar split
+// by where its passengers are going. Passengers get on as it pushes back (see PassengerBoardingEngine), so until
+// then the bar is empty.
+function groundFlightHtml(p) {
+    const count = Number(p.manifest_count ?? 0);
+    const capacity = Number(p.capacity ?? 0);
+    const parts = manifestParts(p);
+    const header = `<div class="row"><span><strong>${esc(p.callsign)}</strong> <span class="panel-muted">${esc(p.aircraft ?? '?')}</span> → ${esc(p.arr ?? '?')}</span>`
+        + `<span class="num">${fmt(count)}/${capacity ? fmt(capacity) : '?'}${count && capacity ? ` <span class="panel-muted">· ${percent(count, capacity)}%</span>` : ''}</span></div>`;
+
+    if (count === 0) {
+        return `<div class="load-flight">${header}${loadStackHtml([], capacity)}<div class="summary-sub">Passengers get on when it pushes back</div></div>`;
+    }
+
+    return `<div class="load-flight">${header}${loadStackHtml(parts, Math.max(capacity, count))}`
+        + `<div class="load-key">${loadRowsHtml(parts)}<div class="row">${manifestLinkHtml(p.callsign)}</div></div></div>`;
 }
 
 // Aircraft currently on the ground at this airport (parked/taxiing,
@@ -415,7 +532,7 @@ function airportPopupHtml(p) {
             + `<div class="row"><span>${legendDot(DEPARTURE_COLOR)}Departed${depNote}</span><span class="num">${p.departures}</span></div>`
             + `<div class="row"><span>${legendDot(ARRIVAL_COLOR)}Inbound${arrNote}</span><span class="num">${p.arrivals}</span></div>`)
         + groundAircraftSectionHtml(p.icao)
-        + passengersSectionHtml(p.passengers_json, p.icao);
+        + passengersSectionHtml(p.passengers_json, p.icao, p.tier);
 }
 
 function aircraftPopupHtml(p) {
@@ -430,14 +547,22 @@ function aircraftPopupHtml(p) {
             + popupSection('Passengers', `<span class="panel-muted">Connected in the air, so not tracked by OzPax</span>`);
     }
 
-    const count = p.manifest_count ?? 0;
+    const count = Number(p.manifest_count ?? 0);
+    const capacity = Number(p.capacity ?? 0);
     const passengers = count
-        ? `${seatsBarHtml(count, p.capacity ?? 0)}<div class="row"><span>${fmt(count)} of ${fmt(p.capacity)} seats</span>${manifestLinkHtml(p.callsign)}</div>`
+        ? loadBlockHtml({
+            value: count,
+            label: 'on board',
+            sub: `of ${fmt(capacity)} seats · ${percent(count, capacity)}% full`,
+            parts: manifestParts(p),
+            whole: Math.max(capacity, count),
+            more: `<div class="row">${manifestLinkHtml(p.callsign)}</div>`,
+        })
         : `<span class="panel-muted">No passengers on board</span>`;
 
     return popupTitle(esc(p.callsign), esc(p.aircraft ?? ''))
         + flightLine + speeds
-        + popupSection('Passengers on board', passengers);
+        + popupSection('Passengers', passengers);
 }
 
 // --- #passenger-panel ---
@@ -937,8 +1062,7 @@ function summaryHtml({ airborne, onGround, waiting, boardedOnGround, flying }) {
 }
 
 // "More stats": the itineraries generated lately, by how they've got on - like the itineraries block above it. Those
-// waiting to start or on a flight are left out: the block above already has them. The bar is of every one generated,
-// so what's left of it is those.
+// waiting to start or on a flight are one row, "Still under way": the block above splits them up.
 function moreStatsHtml() {
     const s = itineraryStats;
     let body = '<div class="row panel-muted"><span>Loading…</span></div>';
@@ -947,6 +1071,8 @@ function moreStatsHtml() {
         const parts = [
             { label: 'Reached their destination', value: s.completed, color: '#22c55e' },
             { label: 'At a stop, part way there', value: s.at_stop, color: '#a78bfa' },
+            // Waiting to start or on a flight - the block above splits these up
+            { label: 'Still under way', value: s.not_started + s.on_flight, color: '#64748b' },
             { label: 'Stranded', value: s.stranded, color: '#ef4444' },
             ...(s.cancelled > 0 ? [{ label: 'Cancelled', value: s.cancelled, color: '#334155' }] : []),
         ];
@@ -1408,31 +1534,31 @@ map.on('load', async () => {
         paint: { 'line-color': '#cbd5e1', 'line-width': 1.8, 'line-opacity': 0.75, 'line-dasharray': [0.1, 2.2] },
     }, 'airports-glow');
 
-    // Airports with at least one waiting passenger get a small badge above
-    // their circle - the count in dark text on an amber halo, so it reads
-    // as a distinct "people here" marker at a glance without needing to
-    // click through to the popup. Text-based rather than an icon image, so
-    // it doesn't depend on the map style's glyph set including any specific
-    // symbol/emoji.
+    addGaugeImages();
+
+    // Airports with anyone waiting get a gauge above their circle: the count in the middle, and an amber ring
+    // that fills as the airport nears how many its tier can hold (TIER_CAPS).
+    const tierCap = ['match', ['get', 'tier'], ...[1, 2, 3, 4].flatMap((t) => [t, Number(TIER_CAPS[t] ?? 1)]), Number(TIER_CAPS[5] ?? 1)];
     map.addLayer({
         id: 'airports-passenger-badge',
         type: 'symbol',
         source: 'airports',
         filter: ['>', ['get', 'passengers_total'], 0],
         layout: {
-            'text-field': ['to-string', ['get', 'passengers_total']],
-            'text-size': 11,
+            'icon-image': gaugeImage('waiting', ['get', 'passengers_total'], tierCap),
+            'icon-offset': [0, -26],
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+            'text-field': shortCount(['get', 'passengers_total']),
+            'text-size': 10,
             'text-font': ['DIN Pro Bold', 'Arial Unicode MS Bold'],
-            'text-offset': [0, -1.6],
-            'text-anchor': 'bottom',
+            'text-offset': [0, -2.6],
             'text-allow-overlap': true,
             'text-ignore-placement': true,
             'symbol-sort-key': ['-', 0, ['get', 'passengers_total']],
         },
         paint: {
-            'text-color': '#1a1204',
-            'text-halo-color': '#fbbf24',
-            'text-halo-width': 3,
+            'text-color': '#fdf6e3',
         },
     });
 
@@ -1498,29 +1624,27 @@ map.on('load', async () => {
         },
     });
 
-    // Same amber-badge treatment as the airport passenger count (see
-    // airports-passenger-badge) - a quick visual "this flight is carrying
-    // passengers" cue without needing to click every aircraft to find out.
-    // Fixed screen-space offset (not tied to icon-rotate), so it stays
-    // legible regardless of the aircraft's heading.
+    // A loaded aircraft's gauge, beside it: how many are on board, and a ring filling as its seats do. A fixed
+    // screen-space offset (not tied to icon-rotate), so it stays legible whatever the heading.
     map.addLayer({
         id: 'live-flights-passenger-badge',
         type: 'symbol',
         source: 'live-flights',
         filter: ['>', ['get', 'manifest_count'], 0],
         layout: {
-            'text-field': ['to-string', ['get', 'manifest_count']],
+            'icon-image': gaugeImage('seats', ['get', 'manifest_count'], ['get', 'capacity']),
+            'icon-offset': [24, -16],
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+            'text-field': shortCount(['get', 'manifest_count']),
             'text-size': 10,
             'text-font': ['DIN Pro Bold', 'Arial Unicode MS Bold'],
-            'text-offset': [1.1, -0.9],
-            'text-anchor': 'left',
+            'text-offset': [2.4, -1.6],
             'text-allow-overlap': true,
             'text-ignore-placement': true,
         },
         paint: {
-            'text-color': '#1a1204',
-            'text-halo-color': ARRIVAL_COLOR,
-            'text-halo-width': 3,
+            'text-color': '#eef6ff',
         },
     });
 

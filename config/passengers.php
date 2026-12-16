@@ -221,12 +221,13 @@ return [
     // never re-evaluates once locked.
     'boarding_lock_minutes_before_deptime' => 10,
 
-    // Groundspeed (kt) above which a parked session counts as "starting to
-    // taxi" and locks its boarding manifest immediately, without waiting
-    // for the deptime window above. Comfortably above simulator/GPS jitter
-    // for a parked aircraft, comfortably below
+    // Groundspeed (kt) above which a parked session counts as moving off the
+    // gate - pushing back (usually 3-5 kt) or taxiing - and locks its boarding
+    // manifest there and then, without waiting for the deptime window above:
+    // an aircraft pushing back has its doors shut, so it leaves full. Just
+    // above the 0-2 kt simulator/GPS jitter of a parked aircraft, well below
     // RecordVatsimFlights::AIRBORNE_GROUNDSPEED_KT (80).
-    'taxi_groundspeed_kt' => 5,
+    'taxi_groundspeed_kt' => 3,
 
     // Days the passenger decision console (boarding_decisions and
     // passenger_events) keeps its records - see App\Models\BoardingDecision.

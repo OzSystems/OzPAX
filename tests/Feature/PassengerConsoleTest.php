@@ -340,6 +340,32 @@ class PassengerConsoleTest extends TestCase
         $this->assertLessThanOrEqual(2, Passenger::where('origin_icao', 'YMAY')->count());
     }
 
+    public function test_passengers_board_once_the_aircraft_pushes_back(): void
+    {
+        $this->flights('YPPH', 'YBRM', 20);
+        $passenger = $this->waitingPassenger('YPPH', 'YBRM');
+        app(TrafficGraphService::class)->refresh();
+
+        $session = FlightSession::create([
+            'cid' => 1234567, 'callsign' => 'QFA770', 'logon_time' => now(), 'dep' => 'YPPH', 'arr' => 'YBRM',
+            'aircraft_icao' => 'B738', 'lat' => -31.940, 'lon' => 115.967, 'altitude' => 20, 'groundspeed' => 0, 'heading' => 0,
+            'relevant' => true, 'status' => 'on_ground', 'connected_on_ground' => true, 'last_seen_at' => now(),
+        ]);
+        // No filed time near now, so only moving can close the doors
+        $lock = fn (int $groundspeed) => app(PassengerBoardingEngine::class)->maybeLockBoarding(
+            $session, (object) ['deptime' => '0000'], $groundspeed, 'YPPH', 'YBRM', new InternationalDestinationRouter, [], now()
+        );
+
+        // Parked: a knot or two of jitter, or exactly 3, isn't moving
+        $this->assertFalse($lock(2));
+        $this->assertFalse($lock(3));
+        $this->assertSame('waiting', $passenger->fresh()->status);
+
+        // Pushing back at 4 kt: doors close and they're on board
+        $this->assertTrue($lock(4));
+        $this->assertSame('boarded', $passenger->fresh()->status);
+    }
+
     public function test_a_flight_leaving_an_international_airport_decides_nothing(): void
     {
         Airport::create(['icao' => 'WSSS', 'name' => 'Singapore', 'lat' => 1.359, 'lon' => 103.989, 'is_vatpac' => false, 'tier' => 1]);
