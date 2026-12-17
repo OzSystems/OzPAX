@@ -94,6 +94,7 @@
             .btn.danger { background: #B3261E; }
             .btn.danger:hover { background: #7f1b15; }
         </style>
+        @stack('head')
     </head>
     <body>
         @include('partials.flash')

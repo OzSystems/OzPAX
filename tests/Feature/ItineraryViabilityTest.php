@@ -9,6 +9,7 @@ use App\Models\Passenger;
 use App\Models\User;
 use App\Services\ItineraryViability;
 use App\Services\TrafficGraphService;
+use App\Support\Access;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -133,7 +134,7 @@ class ItineraryViabilityTest extends TestCase
 
         $this->get('/console/viability')->assertRedirect('/auth/sso/login');
         $this->actingAs($this->user([]))->get('/console/viability')->assertForbidden();
-        $this->actingAs($this->user(['view passenger console']))->get('/console/viability')
+        $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/viability')
             ->assertOk()
             ->assertSee('Itinerary viability')
             ->assertSee('YBRM → YMAY')
@@ -142,7 +143,7 @@ class ItineraryViabilityTest extends TestCase
 
     public function test_the_report_page_copes_with_no_passengers(): void
     {
-        $this->actingAs($this->user(['view passenger console']))->get('/console/viability')
+        $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/viability')
             ->assertOk()
             ->assertSee('No passengers are waiting or boarded.');
     }

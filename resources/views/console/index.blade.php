@@ -1,25 +1,27 @@
 @extends('console.layout')
 
-@section('title', 'Passenger decisions')
-@section('heading', 'Passenger decisions')
-@section('lede', 'Why each passenger did or didn’t board each flight. Every boarding lock is recorded for '.config('passengers.decision_log_days').' days.')
+@php
+    $decisionsHeld = auth()->user()->can(\App\Support\Access::VIEW_DECISIONS);
+@endphp
+@section('title', $decisionsHeld ? 'Passenger decisions' : 'Console')
+@section('heading', $decisionsHeld ? 'Passenger decisions' : 'Console')
+@if ($decisionsHeld)
+    @section('lede', 'Why each passenger did or didn’t board each flight. Every boarding lock is recorded for '.config('passengers.decision_log_days').' days.')
+@endif
 
 @section('content')
-    <nav class="dev" aria-label="Console pages">
-        <span class="dev-label">Console</span>
-        <a class="btn" href="{{ route('console.visits') }}">Page visits</a>
-        <a class="btn" href="{{ route('console.viability') }}">Itinerary viability</a>
-    </nav>
-
-    @can('developer')
-        <nav class="dev" aria-label="Developer tools">
-            <span class="dev-label">Developer</span>
-            <a class="btn" href="{{ route('past-flights.changes') }}">Reroute changes</a>
-            <a class="btn" href="{{ route('aircraft-types') }}">Aircraft types</a>
+    @can(\App\Support\Access::VIEW_REPORTS)
+        <nav class="dev" aria-label="Reports">
+            <span class="dev-label">Reports</span>
+            <a class="btn" href="{{ route('console.viability') }}">Itinerary viability</a>
+            <a class="btn" href="{{ route('console.visits') }}">Page visits</a>
+            <a class="btn" href="{{ route('console.changes') }}">Airport changes</a>
+            <a class="btn" href="{{ route('console.aircraft-types') }}">Aircraft types</a>
+            <a class="btn" href="{{ route('console.international') }}">International airports</a>
         </nav>
     @endcan
 
-    @can('lead-developer')
+    @can(\App\Support\Access::ADMIN)
         <nav class="dev admin" aria-label="Admin tools">
             <span class="dev-label">Admin</span>
             <form method="POST" action="{{ route('admin.itineraries.generate') }}" data-confirm="Generate a new batch of passenger itineraries now?">
@@ -51,6 +53,7 @@
         </script>
     @endcan
 
+    @if ($decisionsHeld)
     <div class="card">
         <form class="search" method="GET" action="{{ route('console.index') }}">
             <label>Passenger ID or name
@@ -132,5 +135,6 @@
                 </tbody>
             </table>
         </div>
+    @endif
     @endif
 @endsection

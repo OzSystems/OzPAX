@@ -16,6 +16,7 @@ use App\Services\PassengerBoardingEngine;
 use App\Services\PassengerNamePool;
 use App\Services\PassengerOptions;
 use App\Services\TrafficGraphService;
+use App\Support\Access;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -191,7 +192,7 @@ class PassengerConsoleTest extends TestCase
         $this->get('/console')->assertRedirect('/auth/sso/login');
         $this->actingAs($this->user([]))->get('/console')->assertForbidden();
         $this->actingAs($this->user([]))->get("/console/passengers/{$passenger->id}")->assertForbidden();
-        $this->actingAs($this->user(['view passenger console']))->get('/console')->assertOk()->assertSee('Passenger decisions');
+        $this->actingAs($this->user([Access::VIEW_DECISIONS]))->get('/console')->assertOk()->assertSee('Passenger decisions');
     }
 
     public function test_a_passengers_timeline_shows_why_they_passed_on_a_flight(): void
@@ -205,13 +206,13 @@ class PassengerConsoleTest extends TestCase
         $session = $this->lockBoarding('YPPH', 'YBRM');
         $decision = BoardingDecision::sole();
 
-        $this->actingAs($this->user(['view passenger console']))
+        $this->actingAs($this->user([Access::VIEW_DECISIONS]))
             ->get("/console/passengers/{$passenger->id}")
             ->assertOk()
             ->assertSee("Passed on {$session->callsign} YPPH → YBRM")
             ->assertSee('direct flight on to YBAS');
 
-        $this->actingAs($this->user(['view passenger console']))
+        $this->actingAs($this->user([Access::VIEW_DECISIONS]))
             ->get("/console/decisions/{$decision->id}")
             ->assertOk()
             ->assertSee($session->callsign);
@@ -228,7 +229,7 @@ class PassengerConsoleTest extends TestCase
         $session = $this->lockBoarding('YPPH', 'YBRM');
         $decision = BoardingDecision::sole();
 
-        $page = $this->actingAs($this->user(['view passenger console']))
+        $page = $this->actingAs($this->user([Access::VIEW_DECISIONS]))
             ->get("/console/decisions/{$decision->id}?passenger={$elsewhere->id}")
             ->assertOk()
             ->assertSee("Who weighed {$session->callsign}");
@@ -252,7 +253,7 @@ class PassengerConsoleTest extends TestCase
 
         $passenger = $this->waitingPassenger('YPPH', 'YBAS');
         $developer = User::fromAccount([
-            'cid' => 1234567, 'active' => true, 'roles' => ['Developer'], 'attributes' => [],
+            'cid' => 1234567, 'active' => true, 'roles' => ['Member'], 'attributes' => [Access::EXPLORE_PASSENGERS],
             'name' => ['first' => 'Test', 'short' => 'Test M', 'full' => 'Test M 1234567'],
         ]);
 
@@ -276,7 +277,7 @@ class PassengerConsoleTest extends TestCase
             ->assertJsonPath('options_url', route('live.passengers.options', $passenger));
 
         // Not for anyone else
-        $this->actingAs($this->user(['view passenger console']))->getJson("/flights/live/passengers/{$passenger->id}/options")->assertForbidden();
+        $this->actingAs($this->user([Access::VIEW_DECISIONS]))->getJson("/flights/live/passengers/{$passenger->id}/options")->assertForbidden();
         $this->actingAs($this->user([]))->getJson('/flights/live/airports/YPPH/random-passenger')->assertForbidden();
         $this->actingAs($this->user([]))->getJson("/flights/live/passengers/{$passenger->id}")->assertJsonPath('options_url', null);
     }
@@ -314,7 +315,7 @@ class PassengerConsoleTest extends TestCase
         $this->getJson("/flights/live/passengers/{$passenger->id}")->assertOk()->assertJsonPath('console_url', null)
             ->assertJsonPath('coords.YBAS', [133.902, -23.807]);
 
-        $this->actingAs($this->user(['view passenger console']))
+        $this->actingAs($this->user([Access::VIEW_DECISIONS]))
             ->getJson("/flights/live/passengers/{$passenger->id}")
             ->assertJsonPath('console_url', route('console.passenger', $passenger));
     }
@@ -396,7 +397,7 @@ class PassengerConsoleTest extends TestCase
             ]);
         }
 
-        $console = $this->actingAs($this->user(['view passenger console']));
+        $console = $this->actingAs($this->user([Access::VIEW_DECISIONS]));
 
         $console->get('/console')->assertOk()
             ->assertSeeInOrder(['JST406', 'Domestic'])->assertSeeInOrder(['QFA1', 'Outbound'])

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\Access;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -52,7 +53,7 @@ class PageVisitsTest extends TestCase
     {
         $this->get('/flights/past');
 
-        $this->actingAs($this->user(['view passenger console']))->get('/console/visits')->assertOk()
+        $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/visits')->assertOk()
             ->assertSee('All history map')
             ->assertSee('Page visits');
 

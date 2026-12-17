@@ -2,8 +2,8 @@
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
         @include('partials.map-head', ['title' => 'Live Map'])
-        @can('developer')
-            <meta name="ozpax-developer" content="1">
+        @can(\App\Support\Access::EXPLORE_PASSENGERS)
+            <meta name="ozpax-explore-passengers" content="1">
         @endcan
         <meta name="ozpax-tier-caps" content="{{ json_encode(config('passengers.tier_caps')) }}">
 

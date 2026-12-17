@@ -3,18 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\CalculateAirportTiers;
-use App\Jobs\RecalculateFlightReroutes;
 use App\Models\AircraftType;
 use App\Models\Airport;
 use App\Models\Flight;
 use App\Models\FlightSession;
 use App\Models\Passenger;
-use App\Providers\AppServiceProvider;
 use App\Services\FirBoundaries;
 use App\Services\PassengerOptions;
-use App\Services\VatSysPerformanceDataset;
+use App\Support\Access;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -279,8 +276,8 @@ class MapController extends Controller
         return response()->json([
             'id' => $passenger->id,
             'name' => $passenger->name?->full_name ?? "Passenger #{$passenger->id}",
-            'console_url' => $user?->can(AppServiceProvider::CONSOLE_ATTRIBUTE) ? route('console.passenger', $passenger) : null,
-            'options_url' => $user?->can('developer') && $passenger->status === 'waiting' ? route('live.passengers.options', $passenger) : null,
+            'console_url' => $user?->can(Access::VIEW_DECISIONS) ? route('console.passenger', $passenger) : null,
+            'options_url' => $user?->can(Access::EXPLORE_PASSENGERS) && $passenger->status === 'waiting' ? route('live.passengers.options', $passenger) : null,
             'coords' => $coords,
             'flight' => $session === null ? null : [
                 'callsign' => $session->callsign,
@@ -445,117 +442,6 @@ class MapController extends Controller
             ->values();
 
         return response()->json(['type' => 'FeatureCollection', 'features' => $features]);
-    }
-
-    /**
-     * Monitoring page: how many flights have had their dep/arr rerouted,
-     * grouped by (original icao -> current icao).
-     */
-    public function changes()
-    {
-        $flights = Flight::where(function ($q) {
-            $q->whereColumn('original_dep', '!=', 'dep')->orWhereColumn('original_arr', '!=', 'arr');
-        })->get(['dep', 'arr', 'original_dep', 'original_arr']);
-
-        $changes = [];
-
-        foreach ($flights as $flight) {
-            if ($flight->original_dep !== null && $flight->original_dep !== $flight->dep) {
-                $key = "{$flight->original_dep}|{$flight->dep}";
-                $changes[$key] ??= ['from' => $flight->original_dep, 'to' => $flight->dep, 'count' => 0];
-                $changes[$key]['count']++;
-            }
-
-            if ($flight->original_arr !== null && $flight->original_arr !== $flight->arr) {
-                $key = "{$flight->original_arr}|{$flight->arr}";
-                $changes[$key] ??= ['from' => $flight->original_arr, 'to' => $flight->arr, 'count' => 0];
-                $changes[$key]['count']++;
-            }
-        }
-
-        $changes = collect($changes)->sortByDesc('count')->values();
-
-        return view('past-flights-changes', ['changes' => $changes]);
-    }
-
-    /**
-     * Re-applies the current international_destinations list to every
-     * already-recorded flight, so adding/removing curated hubs takes effect
-     * on historical data too, not just newly-recorded flights.
-     */
-    public function recalculateChanges(): RedirectResponse
-    {
-        RecalculateFlightReroutes::dispatchSync();
-
-        return redirect()->route('past-flights.changes')->with('status', 'Reroutes recalculated against the current international destinations list.');
-    }
-
-    /**
-     * Monitoring page: every aircraft type seen in recorded flight history,
-     * most-flown first, plus the last vatSys Performance.xml coverage check
-     * (see VatSysPerformanceDataset).
-     */
-    public function aircraftTypes(VatSysPerformanceDataset $dataset)
-    {
-        $types = $this->aircraftTypeCounts();
-
-        return view('aircraft-types', [
-            'types' => $types,
-            'totalFlights' => $types->sum('flights'),
-            'maxFlights' => $types->max('flights'),
-            'lastCheck' => $dataset->lastCheck(),
-        ]);
-    }
-
-    /**
-     * Runs the Performance.xml coverage check on demand. A fetch or parse
-     * failure reports back on the page rather than 500ing - this reaches
-     * out to GitHub, so being unreachable is a normal outcome, not a bug.
-     */
-    public function checkAircraftTypes(VatSysPerformanceDataset $dataset): RedirectResponse
-    {
-        $counts = $this->aircraftTypeCounts()->pluck('flights', 'icao')->all();
-
-        try {
-            $result = $dataset->check($counts);
-        } catch (\Throwable $e) {
-            return redirect()->route('aircraft-types')
-                ->with('error', 'Could not check Performance.xml: '.$e->getMessage());
-        }
-
-        $missing = count($result['missing']);
-
-        return redirect()->route('aircraft-types')->with('status', $missing === 0
-            ? 'All '.$result['observed_types'].' recorded types are covered by Performance.xml.'
-            : $missing.' of '.$result['observed_types'].' recorded types are missing from Performance.xml.');
-    }
-
-    /**
-     * Flight history grouped by filed aircraft type, most-flown first, with
-     * equal counts falling back to alphabetical so the long tail of
-     * one-flight types holds a stable order between loads. Names come from
-     * our own aircraft_types rows where we have one - a filed type we've
-     * never seen before simply has no name to show (see
-     * RecordVatsimFlights::resolveAircraftType).
-     *
-     * @return Collection<int, array{icao: string, name: ?string, flights: int}>
-     */
-    private function aircraftTypeCounts()
-    {
-        $names = AircraftType::pluck('name', 'icao_type');
-
-        return Flight::select('aircraft_icao', DB::raw('count(*) as flights'))
-            ->whereNotNull('aircraft_icao')
-            ->where('aircraft_icao', '!=', '')
-            ->groupBy('aircraft_icao')
-            ->orderByDesc('flights')
-            ->orderBy('aircraft_icao')
-            ->get()
-            ->map(fn ($row) => [
-                'icao' => $row->aircraft_icao,
-                'name' => $names[$row->aircraft_icao] ?? null,
-                'flights' => (int) $row->flights,
-            ]);
     }
 
     /**

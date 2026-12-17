@@ -11,8 +11,10 @@ use App\Support\GreatCircle;
  * international_destinations entry (e.g. a small/alternate field near
  * Singapore gets rerouted to WSSS), so overseas flights collapse onto a
  * manageable set of recognised gateway airports for future passenger
- * routing. VATPAC airports are never rerouted, and an airport that's already
- * itself a curated destination is left as-is.
+ * routing. VATPAC airports are never rerouted - nor is any Australian (Y...)
+ * code, even one our airport records don't place in VATPAC - and an airport
+ * that's already itself a curated destination is left as-is. Only overseas
+ * airports are ever rerouted.
  *
  * Shared by RecordVatsimFlights (rerouting newly-recorded flights) and
  * RecalculateFlightReroutes (re-applying the current destination list to
@@ -39,12 +41,23 @@ class InternationalDestinationRouter
             ->all();
     }
 
+    /** In VATPAC: flagged so from VATSpy or the FIR boundaries, or an Australian code (every Y... airport is). */
+    public function isVatpac(?string $icao): bool
+    {
+        return $icao !== null && (isset($this->vatpacIcaos[$icao]) || str_starts_with($icao, 'Y'));
+    }
+
+    public function isDestination(?string $icao): bool
+    {
+        return $icao !== null && isset($this->destinations[$icao]);
+    }
+
     /**
      * @param  array<string, array{lat: float, lon: float}>  $airportCoords  Coordinates for the airport being checked, keyed by icao.
      */
     public function reroute(?string $icao, array $airportCoords): ?string
     {
-        if ($icao === null || isset($this->vatpacIcaos[$icao]) || isset($this->destinations[$icao])) {
+        if ($icao === null || $this->isVatpac($icao) || $this->isDestination($icao)) {
             return $icao;
         }
 

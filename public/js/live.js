@@ -49,9 +49,9 @@ const UNTRACKED_COLOR = '#64748b';
 // The selected passenger's trip: amber, the colour of every "passengers" badge.
 const PASSENGER_ROUTE_COLOR = '#fbbf24';
 
-// Set by live.blade.php for Developers and Lead Developers: picking passengers from an airport and visualising
-// their options. The endpoints check the role themselves - this only decides what's offered.
-const IS_DEVELOPER = document.querySelector('meta[name="ozpax-developer"]') !== null;
+// Set by live.blade.php for holders of "OzPAX Live Map: Explore Passengers": picking passengers from an airport and
+// visualising their options. The endpoints check it themselves - this only decides what's offered.
+const CAN_EXPLORE = document.querySelector('meta[name="ozpax-explore-passengers"]') !== null;
 
 // How many may wait at an airport of each tier (config('passengers.tier_caps')), set by live.blade.php - an
 // airport's gauge fills towards it.
@@ -400,7 +400,7 @@ function passengersSectionHtml(passengersJson, icao, tier) {
     }
 
     const data = JSON.parse(passengersJson);
-    const destination = (d) => (IS_DEVELOPER
+    const destination = (d) => (CAN_EXPLORE
         ? `<a href="#" class="random-pax" data-icao="${esc(icao)}" data-destination="${esc(d.icao)}" title="Open a random passenger going here">${esc(d.icao)}</a>`
         : esc(d.icao)) + (d.tier ? ` <span class="panel-muted">T${d.tier}</span>` : '');
     const parts = topParts(
@@ -412,7 +412,7 @@ function passengersSectionHtml(passengersJson, icao, tier) {
     const cap = Number(TIER_CAPS[tier] ?? 0);
     const sub = cap ? `${percent(data.total, cap)}% of the ${fmt(cap)} a Tier ${tier} airport can hold` : '';
 
-    const pick = IS_DEVELOPER
+    const pick = CAN_EXPLORE
         ? `<div class="row"><a href="#" class="random-pax" data-icao="${esc(icao)}">Open a random passenger &#9656;</a></div>`
         : '';
 

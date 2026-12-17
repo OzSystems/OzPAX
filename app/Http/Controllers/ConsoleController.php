@@ -11,6 +11,7 @@ use App\Models\PassengerEvent;
 use App\Models\PassengerFlightHistory;
 use App\Services\ItineraryViability;
 use App\Services\PassengerOptions;
+use App\Support\Access;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -19,8 +20,8 @@ use Illuminate\View\View;
 
 /**
  * The passenger decision console: why passengers did or didn't board each flight (BoardingDecision), and what
- * happened to them along the way (PassengerEvent, passenger_flight_history). Behind the OzPAX attribute
- * AppServiceProvider::CONSOLE_ATTRIBUTE.
+ * happened to them along the way (PassengerEvent, passenger_flight_history), and the reports. Each page behind its
+ * OzPAX attribute (App\Support\Access, see routes/web.php).
  */
 class ConsoleController extends Controller
 {
@@ -66,6 +67,11 @@ class ConsoleController extends Controller
         $kind = array_key_exists($request->query('kind'), self::LOCK_KINDS) ? (string) $request->query('kind') : '';
 
         $passengers = new Collection;
+
+        // The console home for someone who holds only reports or admin: their buttons, no boarding locks
+        if (! $request->user()->can(Access::VIEW_DECISIONS)) {
+            return view('console.index', ['search' => '', 'airport' => '', 'callsign' => '', 'kind' => '', 'kinds' => collect(), 'passengers' => $passengers, 'decisions' => collect()]);
+        }
 
         if ($search !== '') {
             $passengers = Passenger::with('name')

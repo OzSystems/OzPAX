@@ -12,6 +12,7 @@ use App\Services\ItineraryViability;
 use App\Services\PassengerBoardingEngine;
 use App\Services\PassengerOptions;
 use App\Services\TrafficGraphService;
+use App\Support\Access;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -198,7 +199,7 @@ class ThreeFlightTripsTest extends TestCase
         $this->assertSame(1, $report['chance_bands']['90']);
 
         $this->actingAs(User::fromAccount([
-            'cid' => 1234567, 'active' => true, 'roles' => ['Member'], 'attributes' => ['view passenger console'],
+            'cid' => 1234567, 'active' => true, 'roles' => ['Member'], 'attributes' => [Access::VIEW_DECISIONS, Access::VIEW_REPORTS],
             'name' => ['first' => 'Test', 'short' => 'Test M', 'full' => 'Test M 1234567'],
         ]))->get('/console/viability')->assertOk()
             ->assertSee('Chance of getting there')
@@ -247,7 +248,7 @@ class ThreeFlightTripsTest extends TestCase
 
         // And the console's passenger page lists the order
         $this->actingAs(User::fromAccount([
-            'cid' => 1234567, 'active' => true, 'roles' => ['Member'], 'attributes' => ['view passenger console'],
+            'cid' => 1234567, 'active' => true, 'roles' => ['Member'], 'attributes' => [Access::VIEW_DECISIONS, Access::VIEW_REPORTS],
             'name' => ['first' => 'Test', 'short' => 'Test M', 'full' => 'Test M 1234567'],
         ]))->get("/console/passengers/{$passenger->id}")->assertOk()
             ->assertSee('Where they’d fly next')

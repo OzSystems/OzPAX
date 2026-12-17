@@ -8,6 +8,7 @@ use App\Models\Passenger;
 use App\Models\PassengerFlightHistory;
 use App\Models\PassengerName;
 use App\Models\User;
+use App\Support\Access;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Tests\TestCase;
@@ -18,12 +19,18 @@ class AdminToolsTest extends TestCase
 
     private const ROUTES = ['/admin/itineraries/clear', '/admin/itineraries/generate', '/admin/airports/reclassify'];
 
-    private function user(array $roles): User
+    /** A member holding these OzPAX attributes, or a Lead Developer (who holds them all) with no attributes given. */
+    private function user(array $attributes = [], array $roles = ['Member']): User
     {
         return User::fromAccount([
-            'cid' => 1234567, 'active' => true, 'roles' => $roles, 'attributes' => array_values(array_intersect($roles, ['Developer', 'Lead Developer'])) ? ['view passenger console'] : [],
+            'cid' => 1234567, 'active' => true, 'roles' => $roles, 'attributes' => $attributes,
             'name' => ['first' => 'Test', 'short' => 'Test M', 'full' => 'Test M 1234567'],
         ]);
+    }
+
+    private function lead(): User
+    {
+        return $this->user([], ['Lead Developer']);
     }
 
     public function test_guests_are_sent_to_log_in(): void
@@ -33,37 +40,47 @@ class AdminToolsTest extends TestCase
         }
     }
 
-    public function test_developers_who_are_not_leads_are_refused_and_see_no_buttons(): void
+    public function test_without_the_admin_attribute_the_buttons_are_refused_and_hidden(): void
     {
         Bus::fake();
-        $developer = $this->user(['Developer']);
+        $viewer = $this->user([Access::VIEW_DECISIONS, Access::VIEW_REPORTS], ['Developer']);
 
         foreach (self::ROUTES as $route) {
-            $this->actingAs($developer)->post($route)->assertForbidden();
+            $this->actingAs($viewer)->post($route)->assertForbidden();
         }
         Bus::assertNothingDispatched();
 
-        $this->actingAs($developer)->get('/console')->assertOk()
-            ->assertSee('Developer tools')
+        $this->actingAs($viewer)->get('/console')->assertOk()
+            ->assertSee('aria-label="Reports"', false)
             ->assertDontSee('Admin tools');
     }
 
-    public function test_lead_developers_see_the_admin_and_developer_buttons_in_the_console(): void
+    public function test_the_admin_attribute_alone_opens_the_console_with_just_its_buttons(): void
     {
-        $this->actingAs($this->user(['Lead Developer']))->get('/console')->assertOk()
-            ->assertSee('Developer tools')
+        $this->actingAs($this->user([Access::ADMIN]))->get('/console')->assertOk()
+            ->assertSee('Admin tools')
+            ->assertSee(route('admin.itineraries.clear'))
+            ->assertDontSee('aria-label="Reports"', false)
+            ->assertDontSee('Latest boarding locks');
+    }
+
+    public function test_lead_developers_hold_everything(): void
+    {
+        $this->actingAs($this->lead())->get('/console')->assertOk()
+            ->assertSee('aria-label="Reports"', false)
+            ->assertSee('Latest boarding locks')
             ->assertSee('Admin tools')
             ->assertSee(route('admin.itineraries.clear'))
             ->assertSee(route('admin.itineraries.generate'))
             ->assertSee(route('admin.airports.reclassify'))
             ->assertSee(route('admin.passengers.purge'));
 
-        $this->actingAs($this->user(['Lead Developer']))->get('/my-stats')->assertOk()->assertDontSee('Admin tools');
+        $this->actingAs($this->lead())->get('/my-stats')->assertOk()->assertDontSee('Admin tools');
     }
 
     public function test_a_suspended_lead_developer_is_refused(): void
     {
-        $lead = $this->user(['Lead Developer']);
+        $lead = $this->lead();
         $lead->active = false;
 
         $this->actingAs($lead)->post('/admin/itineraries/clear')->assertForbidden();
@@ -72,7 +89,7 @@ class AdminToolsTest extends TestCase
     public function test_the_jobs_run_from_the_buttons(): void
     {
         Bus::fake();
-        $lead = $this->user(['Lead Developer']);
+        $lead = $this->user([Access::ADMIN]);
 
         $this->actingAs($lead)->post('/admin/itineraries/generate')->assertRedirect('/console');
         Bus::assertDispatchedSync(GeneratePassengerItineraries::class);
@@ -89,7 +106,7 @@ class AdminToolsTest extends TestCase
         PassengerFlightHistory::create(['passenger_id' => $flown->id, 'callsign' => 'QFA1', 'dep' => 'YSSY', 'arr' => 'YMML', 'landed_at' => now()]);
         $completed = $this->passenger('completed', inUse: false);
 
-        $this->actingAs($this->user(['Lead Developer']))->post('/admin/itineraries/clear')
+        $this->actingAs($this->user([Access::ADMIN]))->post('/admin/itineraries/clear')
             ->assertRedirect('/console')
             ->assertSessionHas('success', 'Cleared 3 itineraries (1 had already flown, so they are kept as cancelled for the stats).');
 
