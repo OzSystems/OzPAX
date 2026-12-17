@@ -11,19 +11,11 @@ use App\Support\GreatCircle;
 use Illuminate\Support\Collection;
 
 /**
- * Every way a waiting passenger could get to their destination from where they are, by the same rules
- * PassengerBoardingEngine::decideGroup boards them by - but weighed against every airport the traffic graph knows,
- * not just the flights on the ground right now. For the live map's "visualise all options" (developers only).
- *
- * The direct route is the passenger's own destination, flown at any count. A stop qualifies as a connection only if
- * the passenger has flights to spare, isn't holding out for a direct flight, and the stop passes every rule the
- * boarding engine applies to a flight landing there: not an international hub, busy enough to connect at
- * (hop_min_tier), a leg flown at least min_connection_flights times, closer to the destination than here, a route
- * on from it within the flights left, and likelier to get them there than waiting for a direct flight. Stops that fail
- * are counted by reason. With two flights to spare after the first, each stop also lists the second stops it leads to.
- *
- * Every route carries its chance of getting there (TrafficGraphService::legChance, multiplied over its legs), and the
- * stops come in the order boarding ranks them: a direct route on first, then the likeliest.
+ * Every way a waiting passenger could reach their destination, by boarding's
+ * rules (PassengerBoardingEngine::decideGroup) but over every airport in the
+ * traffic graph rather than the flights on the ground now. Stops that fail a
+ * rule are counted by reason; routes carry their chance and come in
+ * boarding's order. For the live map's options view.
  */
 class PassengerOptions
 {
@@ -108,10 +100,9 @@ class PassengerOptions
     }
 
     /**
-     * The rules alone, for one trip: what the direct route and every stop on the network offer a passenger at
-     * $current bound for $destination who has flown $legs flights. No live flights - see for() - so it's cheap enough
-     * to run over every itinerary (ItineraryViability). $airports, when given, must hold every airport flown to from
-     * $current and both ends.
+     * The rules alone for one trip, without live flights, so it's cheap enough
+     * for ItineraryViability. $airports, if given, must hold every airport
+     * flown to from $current and both ends.
      *
      * @param  Collection<string, Airport>|null  $airports
      * @return array{current: string, destination: string, legs: int, max_hops: int, hops_left: int, min_connection_flights: int, direct: array{flights: int, other_way: int}, connections_blocked: ?string, vias: array<int, array<string, mixed>>, ruled_out: array<string, int>}

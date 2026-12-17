@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Passenger and airport upkeep run by hand from the console: Lead Developers only (see AppServiceProvider).
+ * Passenger and airport upkeep run by hand from the console, behind Access::ADMIN.
  * Each runs straight away and reports back on the page.
  */
 class AdminController extends Controller
@@ -39,7 +39,6 @@ class AdminController extends Controller
             foreach ($keep->pluck('id')->chunk(1000) as $ids) {
                 Passenger::whereIn('id', $ids)->update(['status' => 'cancelled', 'boarded_flight_session_id' => null]);
             }
-
 
             return [$delete->count(), $keep->count()];
         });

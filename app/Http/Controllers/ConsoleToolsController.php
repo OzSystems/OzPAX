@@ -21,8 +21,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 
 /**
- * The console's developer pages: why recorded flights' airports changed (and recalculating them), and the aircraft
- * types flown. Developers only (see routes/web.php).
+ * The console's report pages (airport changes, international airports, aircraft types) and their admin actions.
  */
 class ConsoleToolsController extends Controller
 {

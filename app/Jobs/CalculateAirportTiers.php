@@ -10,11 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Sorts every airport into one of 5 traffic tiers by its total departures +
- * arrivals over the trailing 8-week window, so passenger itinerary
- * generation can weight airport choice toward where the network actually
- * flies. Tier is fully recalculated (not incrementally adjusted) each run -
- * scheduled weekly (see routes/console.php for the exact day/time).
+ * Sorts every airport into tiers 1-5 by movements over the trailing window.
  */
 class CalculateAirportTiers implements ShouldQueue
 {
@@ -28,17 +24,10 @@ class CalculateAirportTiers implements ShouldQueue
     // gateways, regardless of their movement count.
     private const TIER_1_ICAOS = ['YMML', 'YSSY', 'YBBN', 'YPPH'];
 
-    // The trailing window, in weeks, that movements are summed over. Public
-    // so other places needing the same "recent" window (e.g. the Recent map)
-    // can stay in sync with this without duplicating the number.
+    // Also the Recent map's window.
     public const WINDOW_WEEKS = 8;
 
-    // Minimum 8-week movement count (departures + arrivals) to qualify for
-    // each tier - edit these numbers to retune the tiers. Checked top to
-    // bottom; an airport gets the first tier whose minimum it meets or
-    // exceeds. Tier 1 isn't listed here - it's the reserved airports above,
-    // regardless of movement count. Anything below TIER_5 is impossible
-    // (0 is the floor), so tier 5 is simply "didn't qualify for 2-4".
+    // Fewest movements for each tier, first match from the top. Tier 1 is the reserved list.
     private const TIER_2_MIN_MOVEMENTS = 600;
 
     private const TIER_3_MIN_MOVEMENTS = 100;
@@ -63,8 +52,7 @@ class CalculateAirportTiers implements ShouldQueue
             ->groupBy('arr')
             ->pluck('cnt', 'arr');
 
-        // Always include the reserved Tier 1 airports, even if they had zero
-        // movements in the window - they're structurally Tier 1 regardless.
+        // The reserved Tier 1 airports, even with no movements.
         $icaos = $depCounts->keys()->merge($arrCounts->keys())->merge(self::TIER_1_ICAOS)->unique();
 
         $now = Carbon::now();
@@ -83,9 +71,7 @@ class CalculateAirportTiers implements ShouldQueue
             $tierCounts[$tier]++;
         }
 
-        // Everything else (no movements at all in the window) resets to the
-        // bottom tier, rather than keeping a stale tier from a busier
-        // 8-week-plus-old window.
+        // No movements in the window: bottom tier.
         $stale = Airport::whereNotIn('icao', $icaos)
             ->where(fn ($q) => $q->where('movements_8w', '!=', 0)->orWhere('tier', '!=', 5));
         $staleCount = $stale->count();

@@ -19,12 +19,8 @@ class SyncAirports implements ShouldQueue
 
     private const VATSPY_URL = 'https://raw.githubusercontent.com/vatsimnetwork/vatspy-data-project/master/VATSpy.dat';
 
-    // FIR name prefixes covering VATPAC's real-world jurisdiction: Australia
-    // (Melbourne/Brisbane, ICAO YMMM/YBBB) plus Fiji (Nadi, NFFF), PNG (Port
-    // Moresby, AYPM), the Solomon Islands (Honiara, AGGG), and Nauru (ANAU).
-    // New Zealand and French Polynesia (Tahiti) are deliberately excluded -
-    // they're VATNZ's territory, not VATPAC's, despite sometimes being
-    // conflated with it.
+    // VATPAC's FIRs: Melbourne, Brisbane, Nadi, Port Moresby, Honiara, Nauru.
+    // New Zealand and Tahiti are VATNZ's.
     private const VATPAC_FIR_NAME_PREFIXES = [
         'Melbourne',
         'Brisbane',
@@ -116,9 +112,7 @@ class SyncAirports implements ShouldQueue
     }
 
     /**
-     * FIR boundary codes belonging to a VATPAC-controlled FIR, determined
-     * from the [FIRs] section's NAME column rather than a hardcoded ICAO
-     * list, so this stays correct as VATSpy's data changes.
+     * Boundary codes of VATPAC FIRs, matched by name from the [FIRs] section.
      *
      * @param  string[]  $firRows
      * @return array<string, true>
@@ -170,10 +164,7 @@ class SyncAirports implements ShouldQueue
                 continue;
             }
 
-            // An ICAO can repeat with alternate sector-position suffixes (e.g.
-            // YBBN also appears as BN-F, BN-R, BN-N... with IsPseudo=1). Once
-            // we've stored a canonical (non-pseudo) row for an ICAO, later
-            // duplicate rows are ignored.
+            // An ICAO repeats for pseudo positions; the first real row wins.
             if (isset($airports[$icao]) && ! $airports[$icao]['is_pseudo']) {
                 continue;
             }

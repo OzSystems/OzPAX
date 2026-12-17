@@ -12,12 +12,12 @@ use App\Jobs\RecordVatsimFlights;
 use App\Models\Flight;
 use App\Models\FlightSession;
 use App\Models\Passenger;
+use App\Services\HomeStats;
 use App\Support\Access;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return view('welcome');
-})->name('welcome');
+// The homepage, with the figures for flights, passengers and pilots (HomeStats)
+Route::get('/', fn (HomeStats $stats) => view('welcome', ['stats' => $stats->get()]))->name('welcome');
 
 Route::get('/credits', function () {
     return view('credits');

@@ -15,10 +15,8 @@ const TRAVELLED_PANEL_MINIMIZED_KEY = 'ozpax-travelled-panel-minimized';
 const LAYER_SETTINGS_KEY = 'ozpax-live-layers';
 const LAYERS_OPEN_KEY = 'ozpax-live-layers-open';
 
-// Between polls each aircraft is moved on along its heading at its
-// groundspeed, so the map is alive rather than jumping every 20 seconds.
-// Never projected further than this past its last real position, so a
-// stalled feed doesn't send aircraft wandering off on their own.
+// Between polls aircraft glide on along their heading at their groundspeed,
+// never further than the cap below past their last real position.
 const GLIDE_TICK_MS = 250;
 const GLIDE_MAX_SECONDS = 45;
 
@@ -33,15 +31,8 @@ let selection = null; // { type: 'airport', icao } | { type: 'aircraft', callsig
 let polledAt = performance.now();
 let polledFlights = []; // the last poll's airborne features, the glide's starting points
 
-// Blue family, deliberately outside the tier palette's red/orange/yellow/
-// green/slate-gray spectrum (TIER_COLOR_HEX in map-base.js) - airports are
-// always a warm-to-neutral tier color, aircraft are always blue, so the two
-// are never confusable by color alone even before shape is considered.
-// Three shades within that family carry the three states an airborne icon
-// can be in: a bright sky blue for carrying passengers, a softer blue for
-// tracked-but-empty, and a dim slate for untracked (see live-flights-symbols'
-// icon-image expression - only a connected_on_ground session can ever have
-// boarded passengers, so "loaded" and "untracked" are mutually exclusive).
+// Aircraft are blues, kept apart from the airport tier colours: carrying
+// passengers, tracked but empty, and untracked.
 const TRACKED_LOADED_COLOR = '#7dd3fc';
 const TRACKED_EMPTY_COLOR = '#3b82f6';
 const UNTRACKED_COLOR = '#64748b';
@@ -57,9 +48,8 @@ const CAN_EXPLORE = document.querySelector('meta[name="ozpax-explore-passengers"
 // airport's gauge fills towards it.
 const TIER_CAPS = JSON.parse(document.querySelector('meta[name="ozpax-tier-caps"]')?.content ?? '{}');
 
-// Passenger levels: a ring gauge on the map (seats taken, or how full an airport's waiting area is), and in popups
-// a summary block whose stacked bar splits the passengers by where they're going. The first colour is for those
-// getting off where a flight lands; the grey part is everyone else beyond the top few.
+// Passenger levels by destination. The first colour is those getting off where
+// a flight lands; grey is everyone beyond the top few.
 const LOAD_COLORS = ['#7dd3fc', '#fbbf24', '#a78bfa', '#34d399', '#f472b6'];
 const LOAD_OTHER_COLOR = '#64748b';
 const SEAT_GAUGE_COLOR = '#7dd3fc';
@@ -151,13 +141,8 @@ function shortCount(count) {
     return ['case', ['>=', count, 1000], ['concat', ['to-string', ['/', ['round', ['/', count, 100]], 10]], 'k'], ['to-string', count]];
 }
 
-// Attaches each passenger feature's passengers_json/total onto the matching
-// airports feature by icao. liveAirports() already guarantees every airport
-// with waiting passengers is present in the airports collection, so this is
-// a pure property merge, never a feature-synthesis step. passengers_total is
-// duplicated out as a plain number (rather than only inside the JSON string)
-// because Mapbox GL style expressions can't parse JSON - they need a real
-// property to filter/style the airport-passenger-badge layer by.
+// Copies waiting passengers onto each airport feature. passengers_total is a
+// plain number too, as style expressions can't read JSON.
 function mergeAirportPassengers(airports, passengers) {
     const byIcao = new Map(passengers.features.map((f) => [f.properties.icao, f.properties.passengers_json]));
 
@@ -183,10 +168,8 @@ function line(a, b, kind, part) {
 }
 
 /**
- * For the clicked airport: a departure- or arrival-colored line from the
- * airport to each aircraft flying to/from it (colored by whether *this*
- * airport is that aircraft's departure or arrival), plus a same-colored line
- * continuing from the aircraft onward to the *other* airport in its pair.
+ * Lines from the clicked airport to each aircraft flying to or from it, and on
+ * to the other airport, coloured by departure or arrival.
  */
 function buildAirportLinks(icao) {
     const airportPos = airportCoords(icao);
@@ -390,10 +373,7 @@ function glide() {
 
 // --- Popups ---
 
-// Airport popups show aggregate counts only - a Tier-1 airport can have up
-// to (config('passengers.tier_caps')) waiting passengers, far too many to
-// list individually. Per-passenger click-through lives on the aircraft
-// popup instead, where the list is naturally bounded by real seat counts.
+// Airports show counts only (thousands can wait); passenger lists are on flights.
 function passengersSectionHtml(passengersJson, icao, tier) {
     if (!passengersJson) {
         return popupSection('Passengers waiting', `<span class="panel-muted">Nobody waiting here</span>`);
@@ -419,9 +399,7 @@ function passengersSectionHtml(passengersJson, icao, tier) {
     return popupSection('Passengers waiting', loadBlockHtml({ value: data.total, label: 'waiting', sub, parts, whole: data.total, more: pick }));
 }
 
-// A small "view list" link that opens the full sortable manifest table for
-// a flight in #passenger-panel - shared by the on-ground breakdown and the
-// airborne aircraft popup, rather than dumping every passenger inline.
+// "View list" link that opens a flight's manifest in #passenger-panel.
 function manifestLinkHtml(callsign) {
     return `<a href="#" class="manifest-link" data-callsign="${esc(callsign)}">View passenger list &#9656;</a>`;
 }
@@ -491,9 +469,7 @@ function loadBlockHtml({ value, label, sub, parts, whole, more = '' }) {
         + `</div>`;
 }
 
-// For a single on-ground flight: its line (callsign, type, destination, seats taken), then the seats as a bar split
-// by where its passengers are going. Passengers get on as it pushes back (see PassengerBoardingEngine), so until
-// then the bar is empty.
+// One flight on the ground. Its seats stay empty until it pushes back.
 function groundFlightHtml(p) {
     const count = Number(p.manifest_count ?? 0);
     const capacity = Number(p.capacity ?? 0);
@@ -509,9 +485,7 @@ function groundFlightHtml(p) {
         + `<div class="load-key">${loadRowsHtml(parts)}<div class="row">${manifestLinkHtml(p.callsign)}</div></div></div>`;
 }
 
-// Aircraft currently on the ground at this airport (parked/taxiing,
-// pre-departure) are deliberately not drawn as map icons (see
-// live-flights-symbols) - this is the only place they're surfaced.
+// Aircraft on the ground aren't drawn on the map; they're listed here.
 function groundAircraftSectionHtml(icao) {
     const here = groundFlights.filter((f) => f.properties.dep === icao);
 
@@ -654,13 +628,7 @@ document.addEventListener('click', (e) => {
 // --- A passenger's options (developers) ---
 
 /**
- * While a passenger's options are on show, the map shows only them: the airports on any of the routes, and the
- * aircraft flying one of those legs right now. Read by applyLayerSettings; null otherwise.
- */
-/**
- * The airports source while a passenger's options are on show: the live airports plus any airport on one of their
- * routes that isn't there - the live map only marks an airport with a flight to or from it or passengers waiting,
- * so a quiet destination or stop would otherwise have its routes ending at nothing.
+ * The live airports plus any on a passenger's routes that the live map doesn't have.
  */
 function airportsWithOptions(options) {
     const known = new Set(airportsData.features.map((f) => f.properties.icao));
@@ -915,10 +883,8 @@ function passengerFlightPosition(detail) {
 }
 
 /**
- * The passenger's trip on the map: flights already flown (solid), the
- * flight they're on now (solid behind the aircraft, dashed ahead of it),
- * and - while the trip is still under way - a dotted line from where that
- * leaves them on to their destination.
+ * A passenger's trip: flights flown solid, the current one dashed ahead of the
+ * aircraft, and a dotted line on to the destination.
  */
 function buildPassengerRoute(detail) {
     const features = [];
@@ -968,9 +934,7 @@ function fitPassengerRoute(detail) {
     map.fitBounds(bounds, { padding: { top: 110, bottom: 60, left: 300, right: 380 }, maxZoom: 6.5, duration: 1200 });
 }
 
-// A passenger's trip as a line of stops: where they started, each flight
-// taken, the flight they're on now, and - until they're home - the
-// destination still ahead.
+// A passenger's trip as a line of stops, through to the destination ahead.
 function passengerDetailHtml(d) {
     const stops = [`<li><span class="where">${esc(d.origin)}</span> <span class="panel-muted">started here</span></li>`];
 
@@ -1165,12 +1129,7 @@ document.getElementById('stats')?.addEventListener('click', (e) => {
     flyToAirport(link.dataset.icao);
 });
 
-// The 50 most-travelled currently-active passengers (see
-// MapController::liveMostTravelled), ranked by completed-leg count -
-// already sorted server-side, so this just renders the order it arrives
-// in. Each name is a standard .pax-link, picked up by the same delegated
-// click handler that opens #passenger-panel for any other passenger link
-// on the page - no extra wiring needed here.
+// "Most travelled", sorted by the server (MapController::liveMostTravelled).
 let mostTravelled = [];
 
 function renderMostTravelled() {
@@ -1189,10 +1148,7 @@ function renderMostTravelled() {
         : '<div class="row panel-muted"><span>No completed flights yet</span></div>';
 }
 
-// Called whenever #passenger-panel opens (a single passenger's detail or a
-// flight's full manifest table) - the two panels compete for the same
-// side of the screen, so opening one tucks the other away rather than
-// leaving both fighting for attention.
+// #passenger-panel shares this side of the screen, so opening it tucks this away.
 function minimizeTravelledPanel() {
     const panel = document.getElementById('travelled-panel');
     if (!panel) return;
@@ -1206,9 +1162,7 @@ function minimizeTravelledPanel() {
     }
 }
 
-// Persisted per-viewer so the panel doesn't pop back open on every reload
-// once someone's tucked it away - purely a display preference, never sent
-// anywhere.
+// Remembered in this browser only.
 function initTravelledPanelToggle() {
     const panel = document.getElementById('travelled-panel');
     const toggle = document.getElementById('travelled-panel-toggle');
@@ -1571,11 +1525,7 @@ map.on('load', async () => {
     map.addImage('aircraft-tracked', emptyIcon, { pixelRatio: 2 });
     map.addImage('aircraft-untracked', untrackedIcon, { pixelRatio: 2 });
 
-    // Only airborne flights get a map icon - on-the-ground aircraft are
-    // deliberately not drawn as map symbols (they'd sit exactly on top of
-    // their departure airport's circle with no useful heading), they're
-    // surfaced instead in that airport's own popup (see
-    // groundAircraftSectionHtml, built from groundFlights).
+    // Only airborne flights get an icon; ones on the ground are in the airport popup.
     map.addSource('live-flights', { type: 'geojson', data: emptyCollection() });
 
     map.addLayer({

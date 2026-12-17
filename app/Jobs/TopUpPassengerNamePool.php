@@ -13,12 +13,8 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Fills the shared name pool (see PassengerNamePool) up to
- * config('passengers.name_pool.target') names, then names any passenger
- * still under way without one. Runs hourly (see routes/console.php), before
- * generation; once the pool is full it only does the naming. Fails soft - if
- * randomuser.me is unreachable, this just logs, since generation must never
- * block waiting on the name API.
+ * Fills the name pool from randomuser.me, then names any active passenger
+ * without one. Only logs if the API is down, so generation never waits on it.
  */
 class TopUpPassengerNamePool implements ShouldQueue
 {
@@ -33,8 +29,7 @@ class TopUpPassengerNamePool implements ShouldQueue
         return [(new WithoutOverlapping('top-up-passenger-name-pool'))->dontRelease()->expireAfter(300)];
     }
 
-    // randomuser.me requests per run, at up to batch_size names each - fills an empty pool within a few hours
-    // without leaning on the free API.
+    // Requests per run, at batch_size names each.
     private const MAX_REQUESTS_PER_RUN = 4;
 
     public function handle(RandomUserNameProvider $provider, PassengerNamePool $pool): void

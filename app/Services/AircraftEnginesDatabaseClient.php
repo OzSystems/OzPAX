@@ -6,15 +6,8 @@ use GuzzleHttp\Client;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Looks up an aircraft ICAO type designator's certified maximum seat count
- * from The-CFR-Project/AircraftEnginesDatabase (a public CSV on GitHub,
- * sourced from FAA type-certificate data sheets and Wikipedia). Fetched
- * once and cached to disk - same reasoning as FirBoundaries: this is a
- * multi-thousand-row reference dataset that doesn't change often, so
- * there's no need to hit GitHub on every lookup.
- *
- * Used by RecordVatsimFlights to backfill aircraft_types on demand for any
- * ICAO type it sees that isn't already known (see resolveAircraftType()).
+ * Certified maximum seats per ICAO type, from The-CFR-Project's
+ * AircraftEnginesDatabase CSV on GitHub, cached to disk.
  */
 class AircraftEnginesDatabaseClient
 {
@@ -22,19 +15,14 @@ class AircraftEnginesDatabaseClient
 
     private const CACHE_MAX_AGE_DAYS = 7;
 
-    // Standard ICAO flight-plan placeholder for "type not assigned" - filed
-    // by real pilots for unusual/gliders/unlisted types, but reused in this
-    // dataset for several unrelated one-off aircraft (a military jet
-    // prototype, a UAV, ...), so it must never be treated as a real,
-    // reusable type's seat count.
+    // ICAO's "no type designator", used in the dataset for unrelated one-offs.
     private const UNASSIGNED_TYPE_PLACEHOLDER = 'ZZZZ';
 
     /** @var array<string, int>|null */
     private ?array $maxSeatsByType = null;
 
     /**
-     * The certified max seat count for this ICAO type designator (e.g.
-     * 'B738'), or null if the dataset has no row for it.
+     * Certified maximum seats for a type such as 'B738', or null if unknown.
      */
     public function maxSeatsFor(string $icaoType): ?int
     {
@@ -107,19 +95,8 @@ class AircraftEnginesDatabaseClient
                 continue;
             }
 
-            // A type designator can cover many model rows - e.g. every
-            // 737-800 sub-variant is 'B738' - which normally agree, but a
-            // single type can also legitimately span both a dense civilian
-            // passenger config and a sparse military/VIP-conversion config
-            // sharing the same designator (private-jet A320s, tanker/VIP
-            // 737s, ...), and the source data has occasional outright typos
-            // (a Eurofighter Typhoon trainer listed as 92 seats instead of
-            // 2, everywhere else in the dataset). Collecting every
-            // observation and taking the median downstream is far more
-            // robust against either than max() would be - a lone bad or
-            // atypical row can't skew the result the way it would with max,
-            // and overestimating a real aircraft's capacity is a worse
-            // failure (over-boarding) than underestimating it.
+            // A type spans many rows (VIP conversions, typos), so the median
+            // is taken later rather than the max.
             $seats[$type][] = $count;
         }
 

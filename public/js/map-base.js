@@ -1,6 +1,4 @@
-// The night palette every map is painted in - the basemap's own land and
-// water are recoloured to it (see tintBasemap) so the maps read as one deep
-// navy night sky rather than Mapbox's stock grey.
+// The night palette every map's basemap is recoloured to (see tintBasemap).
 const NIGHT = {
     space: '#02040a',
     land: '#0b1626',
@@ -15,8 +13,7 @@ export function createMap(containerId) {
     const map = new mapboxgl.Map({
         container: containerId,
         style: 'mapbox://styles/mapbox/dark-v11',
-        // A globe, so zooming out shows Australia on the curve of the Earth
-        // against a starry sky, flattening to a normal map as you zoom in.
+        // A globe when zoomed out, flattening as you zoom in.
         projection: 'globe',
         center: [134.5, -27.5], // Australia
         zoom: window.innerWidth < 720 ? 2.6 : 3.4,
@@ -41,9 +38,7 @@ export function createMap(containerId) {
     return map;
 }
 
-// Recolours what's there of dark-v11's land, water, borders and place labels.
-// Every layer is looked up first, so a change to Mapbox's style just leaves
-// that layer as it was rather than breaking the map.
+// Recolours dark-v11's land, water, borders and labels; missing layers are skipped.
 function tintBasemap(map) {
     const paint = (layerId, property, value) => {
         if (map.getLayer(layerId)) map.setPaintProperty(layerId, property, value);
@@ -65,11 +60,8 @@ function tintBasemap(map) {
 }
 
 /**
- * A great-circle arc between two [lng, lat] points, as a line of
- * points - flight routes drawn as gentle curves the way aircraft actually
- * fly them, rather than straight lines across a projected map. Longitudes
- * are kept continuous, so a route across the antimeridian isn't drawn the
- * long way round.
+ * A great-circle arc between two [lng, lat] points. Longitudes stay
+ * continuous so a route across the antimeridian isn't drawn the long way.
  */
 export function greatCircleArc([lng1, lat1], [lng2, lat2], steps = 48) {
     const rad = Math.PI / 180;
@@ -133,10 +125,7 @@ export function popupTitle(title, sub = '') {
     return `<div class="popup-title">${title}</div>` + (sub ? `<div class="popup-sub">${sub}</div>` : '');
 }
 
-// A labelled, divider-topped block within a popup - keeps distinct kinds of
-// information (e.g. tier, traffic, passengers) visually separate instead of
-// all running together as one flat list of lines. Shared across every map's
-// airport popup so they all read the same way.
+// A labelled section within a popup.
 export function popupSection(heading, bodyHtml) {
     return `<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(148,197,255,0.12);">`
         + `<div style="font-size:10.5px;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;color:#8aa1ba;margin-bottom:4px;">${heading}</div>`
@@ -154,11 +143,7 @@ export function refreshSource(map, sourceId, url) {
         .catch((err) => console.error(`${sourceId} refresh failed`, err));
 }
 
-// Five clearly distinct hues (not shades of one color) so tiers are easy to
-// tell apart at a glance - ordered like a heat scale, hottest/most
-// important (Tier 1) to coolest/quietest (Tier 5, the vast majority of
-// airports, deliberately muted so the long tail doesn't clutter the map).
-// Shared by every map that shows tier-colored airports, so they always agree.
+// Tier colours, hottest (Tier 1) to a muted Tier 5, shared by every map.
 export const TIER_COLOR_HEX = { 1: '#ef4444', 2: '#f97316', 3: '#eab308', 4: '#22c55e', 5: '#64748b' };
 
 export const TIER_COLORS = ['match', ['get', 'tier'],
@@ -180,23 +165,16 @@ const TIER_RADIUS_NM = ['match', ['get', 'tier'],
     8,
 ];
 
-// Ground resolution at zoom 20 is ~0.075m/pixel at the equator; dividing by
-// cos(latitude) corrects for Web Mercator's north/south stretching. Feeding
-// that into a base-2 exponential zoom interpolation from (0, 0) makes the
-// circle represent a constant real-world size (the tier's nm radius) at any
-// zoom or latitude, rather than a flat pixel radius that never matches the
-// map's actual scale as you zoom in or out. Needs each feature to carry its
-// latitude as a plain 'lat' property (style expressions can't read it out of
-// the geometry) - see attachLatProperty() below.
+// Circles of a real-world size at any zoom: ~0.075 m/px at zoom 20 on the
+// equator, corrected by cos(latitude). Needs a 'lat' property on each feature
+// (attachLatProperty).
 const NM_IN_METERS = 1852;
 const GROUND_RES_AT_Z20 = 0.075;
 const TIER_RADIUS_METERS = ['*', NM_IN_METERS, TIER_RADIUS_NM];
 const TIER_RADIUS_PX_AT_Z20 = ['/', TIER_RADIUS_METERS, ['*', GROUND_RES_AT_Z20, ['cos', ['*', ['get', 'lat'], Math.PI / 180]]]];
 export const TIER_RADIUS_EXPRESSION = ['interpolate', ['exponential', 2], ['zoom'], 0, 0, 20, TIER_RADIUS_PX_AT_Z20];
 
-// TIER_RADIUS_EXPRESSION needs each feature's latitude directly as a
-// property - call this on a FeatureCollection before handing it to
-// map.getSource(...).setData().
+// Copies each feature's latitude into a property for TIER_RADIUS_EXPRESSION.
 export function attachLatProperty(collection) {
     return {
         ...collection,
@@ -208,11 +186,7 @@ export function attachLatProperty(collection) {
 }
 
 /**
- * Adds VATSpy's worldwide FIR/sector boundary polygons as a light overlay,
- * proxied through our own backend (see MapController::firBoundaries) so the
- * 2MB dataset is fetched from GitHub once and cached rather than on every
- * page load. Purely decorative context - drawn as thin lines only, no fill,
- * so it doesn't compete visually with airports/aircraft on top of it.
+ * FIR boundaries as thin lines, from MapController::firBoundaries.
  */
 export function addFirBoundariesLayer(map) {
     map.addSource('fir-boundaries', { type: 'geojson', data: '/flights/fir-boundaries' });
@@ -230,15 +204,7 @@ export function addFirBoundariesLayer(map) {
     });
 }
 
-/**
- * Adds an 'airports' GeoJSON source + a circle layer sized/colored by the
- * feature's 'total' property, with a click popup and hover cursor. Shared by
- * both the live map (in-progress traffic counts) and the past-flights map
- * (historic totals) - only the data feeding the source (and, optionally, the
- * radius scale) differs.
- */
-// Screen-space (not geographic) distance, used to disambiguate overlapping
-// circles at a click point - see addAirportsLayer's click handler.
+// Screen distance, for picking between overlapping circles on a click.
 function pixelDistanceToPoint(map, point, lngLat) {
     const projected = map.project(lngLat);
 
@@ -256,10 +222,8 @@ function defaultAirportPopupHtml(p) {
             + `<div class="row"><strong>Total</strong><strong class="num">${p.total}</strong></div>`);
 }
 
-// The glow's radius: the airport's own, scaled up. A zoom-driven radius
-// (TIER_RADIUS_EXPRESSION) can't be wrapped in arithmetic - Mapbox only
-// allows ['zoom'] as the input of a top-level interpolate - so its stops'
-// outputs are scaled instead.
+// The glow's radius: the airport's, scaled. A zoom interpolate can't be wrapped
+// in arithmetic, so its stops are scaled instead.
 function haloRadius(radius) {
     const grow = (value) => ['+', ['*', value, 1.9], 2];
 
@@ -276,8 +240,7 @@ export function addAirportsLayer(map, { onClick, radiusStops, radiusExpression, 
     const radius = radiusExpression ?? ['interpolate', ['linear'], ['get', 'total'], ...(radiusStops ?? [1, 5, 20, 10, 100, 16, 500, 26])];
     const color = colorExpression ?? ['interpolate', ['linear'], ['get', 'total'], 1, '#38bdf8', 50, '#facc15', 200, '#f97316', 500, '#ef4444'];
 
-    // A soft halo of each airport's own colour underneath it, so the busy
-    // ones glow against the night like city lights.
+    // A soft halo of each airport's colour underneath it.
     map.addLayer({
         id: 'airports-glow',
         type: 'circle',
@@ -316,8 +279,7 @@ export function addAirportsLayer(map, { onClick, radiusStops, radiusExpression, 
             'text-anchor': 'top',
             'text-allow-overlap': false,
             'text-optional': true,
-            // When icons overlap at low zoom, only the busiest airport's
-            // label wins the shared space - lower sort key placed first.
+            // Where labels overlap, the busiest airport's wins.
             'symbol-sort-key': ['-', 0, ['get', 'total']],
         },
         paint: {
@@ -330,23 +292,13 @@ export function addAirportsLayer(map, { onClick, radiusStops, radiusExpression, 
     const interactiveLayers = ['airports-circles', 'airports-labels'];
 
     map.on('click', interactiveLayers, (e) => {
-        // On the live map an aircraft icon can sit directly over an airport
-        // circle (e.g. parked right at the field). When that layer exists,
-        // let a hit there take priority - only one popup should ever open
-        // for a single click. Harmless no-op on pages with no aircraft layer.
+        // An aircraft over the airport takes the click.
         if (map.getLayer('live-flights-symbols') && map.queryRenderedFeatures(e.point, { layers: ['live-flights-symbols'] }).length > 0) {
             return;
         }
 
-        // Tier 1's circle radius (TIER_RADIUS_EXPRESSION) is real-world-sized
-        // and large enough to fully cover nearby lower-tier airports, so a
-        // click meant for the small airport underneath still matches both
-        // circles - e.features is topmost-paint-order-first, which is
-        // whichever was drawn last, not necessarily the one closest to the
-        // actual click. Picking by on-screen distance to each candidate's
-        // own center instead means a click landing inside a small airport's
-        // dot always resolves to that airport, even with a giant Tier 1
-        // circle also covering the same pixel.
+        // Big Tier 1 circles cover nearby airports, so pick the one whose
+        // centre is nearest the click.
         const feature = e.features.reduce((closest, candidate) => {
             const distance = pixelDistanceToPoint(map, e.point, candidate.geometry.coordinates);
 

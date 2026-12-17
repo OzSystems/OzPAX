@@ -23,6 +23,9 @@ class PassengerEvent extends Model
 
     public const STRANDED = 'stranded';
 
+    /** Their pilot dropped off the network and came back within the grace period, so they stayed on board. */
+    public const RECONNECTED = 'reconnected';
+
     public const UPDATED_AT = null;
 
     protected $guarded = [];

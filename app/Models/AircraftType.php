@@ -10,20 +10,9 @@ class AircraftType extends Model
     public const FALLBACK_MAX_PAX = 150;
 
     /**
-     * Approximate typical max passenger capacity per ICAO type, covering the
-     * aircraft commonly seen filed on VATSIM in Australian/Oceania airspace.
-     * Values are representative single-class-ish figures, not exact per-
-     * airline configurations - real filed types vary by operator fit-out.
-     *
-     * Consulted by RecordVatsimFlights::resolveAircraftType() before it ever
-     * falls back to AircraftEnginesDatabaseClient's external lookup - that
-     * dataset reports each type's certified maximum EXIT-LIMIT seat count
-     * (a regulatory ceiling almost no airline actually configures to, e.g.
-     * 853 for an A380 against every real operator's 470-620), which massively
-     * overstates realistic capacity for any type it covers, especially
-     * widebodies. It remains useful only as a last-resort guess for a type
-     * this list doesn't have an entry for. Shared with AircraftTypeSeeder so
-     * the two are never allowed to drift apart.
+     * Typical seats per type commonly flown in the region. Preferred over the
+     * engines database, whose exit-limit figures far overstate real cabins.
+     * Also used by AircraftTypeSeeder.
      */
     public const TYPICAL_MAX_PAX = [
         // Regional / GA

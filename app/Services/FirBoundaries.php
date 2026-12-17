@@ -6,11 +6,8 @@ use GuzzleHttp\Client;
 use Illuminate\Support\Facades\Log;
 
 /**
- * VATSpy's worldwide FIR/sector boundary polygons: fetched from GitHub and
- * cached to disk (see geoJson()), plus a point-in-polygon lookup restricted
- * to the VATPAC division - used both to render the FIR overlay on the maps
- * and to classify newly-discovered airports as inside/outside VATPAC
- * airspace (see RecordVatsimFlights::resolveAirport).
+ * VATSpy's FIR boundaries, cached to disk, for the map overlay and for
+ * finding which VATPAC FIR a new airport is in.
  */
 class FirBoundaries
 {
@@ -23,10 +20,8 @@ class FirBoundaries
     private ?array $vatpacFeatures = null;
 
     /**
-     * The full worldwide FeatureCollection, decoded. Cached on disk rather
-     * than the (database-backed) cache store because the ~2MB payload
-     * exceeds MySQL's max_allowed_packet as a single cache row, and cached
-     * per-instance in memory so a single request/job only decodes it once.
+     * The worldwide FeatureCollection. Cached on disk, as ~2MB exceeds MySQL's
+     * max_allowed_packet for the database cache.
      */
     public function geoJson(): array
     {
@@ -54,11 +49,7 @@ class FirBoundaries
     }
 
     /**
-     * The FIR/sector ICAO code (the feature's "id" property) of the VATPAC
-     * boundary polygon containing this point, or null if it falls outside
-     * every VATPAC boundary. VATPAC's real-world jurisdiction (Melbourne,
-     * Brisbane, Nadi, Honiara, Port Moresby, Nauru) is exactly the
-     * "division": "VATPAC" features in this dataset.
+     * The VATPAC FIR containing this point, or null.
      */
     public function findVatpacFir(float $lat, float $lon): ?string
     {
@@ -110,9 +101,7 @@ class FirBoundaries
     }
 
     /**
-     * Standard ray-casting point-in-polygon test: counts how many times a
-     * ray cast from the point crosses the ring's edges, going east. An odd
-     * number of crossings means the point is inside.
+     * Ray casting: an odd number of edge crossings going east means inside.
      *
      * @param  array<int, array{0: float, 1: float}>  $ring  [lon, lat] pairs.
      */

@@ -6,6 +6,9 @@ use App\Jobs\RecordVatsimFlights;
 use App\Models\AircraftType;
 use App\Models\Airport;
 use App\Models\Flight;
+use App\Models\FlightSession;
+use App\Models\Passenger;
+use App\Models\PassengerEvent;
 use App\Models\PassengerFlightHistory;
 use App\Services\VatsimClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -67,6 +70,94 @@ class RecordVatsimFlightsTest extends TestCase
 
         app()->call([new RecordVatsimFlights, 'handle']);
         Carbon::setTestNow(now()->addMinute());
+    }
+
+    /** A poll with the pilot off the network, a minute after the last. */
+    private function offline(int $minutes = 1): void
+    {
+        foreach (range(1, $minutes) as $_) {
+            $this->pilots = [];
+            app()->call([new RecordVatsimFlights, 'handle']);
+            Carbon::setTestNow(now()->addMinute());
+        }
+    }
+
+    /** Takes off from Sydney with a passenger for Melbourne on board, and is a few minutes into the flight. */
+    private function airborneWithPassenger(): Passenger
+    {
+        $this->poll('YSSY', 0);
+        $passenger = Passenger::create([
+            'origin_icao' => 'YSSY', 'destination_icao' => 'YMML', 'current_icao' => 'YSSY', 'status' => 'boarded',
+            'boarded_flight_session_id' => FlightSession::sole()->id, 'generated_at' => now(), 'expires_at' => now()->addDays(7),
+        ]);
+        $this->poll('YSSY', 150);
+        $this->poll('YSSY', 300);
+
+        return $passenger;
+    }
+
+    private function grace(): int
+    {
+        return (int) config('passengers.reconnect_grace_minutes');
+    }
+
+    public function test_a_pilot_who_reconnects_within_the_grace_period_carries_on_with_their_passengers(): void
+    {
+        $passenger = $this->airborneWithPassenger();
+
+        $this->offline($this->grace() - 1);
+        $this->poll('YSSY', 300, logon: '2026-12-08 09:07:00'); // back, a new connection
+
+        $session = FlightSession::sole();
+        $this->assertSame('2026-12-08 09:07:00', $session->logon_time->toDateTimeString());
+        $this->assertNotNull($session->departed_at);
+        $this->assertSame(['boarded', $session->id], [$passenger->fresh()->status, $passenger->fresh()->boarded_flight_session_id]);
+        $this->assertSame(PassengerEvent::RECONNECTED, PassengerEvent::sole()->type);
+
+        // The flight still counts, and they get there
+        Carbon::setTestNow(now()->addMinutes(75));
+        $this->poll('YMML', 20, logon: '2026-12-08 09:07:00');
+        $this->assertSame(1, Flight::count());
+        $this->assertSame('completed', $passenger->fresh()->status);
+    }
+
+    public function test_each_disconnect_gets_its_own_grace_period(): void
+    {
+        $passenger = $this->airborneWithPassenger();
+
+        $this->offline($this->grace() - 1);
+        $this->poll('YSSY', 300, logon: '2026-12-08 09:07:00');
+        $this->offline($this->grace() - 1);
+        $this->poll('YSSY', 300, logon: '2026-12-08 09:12:00');
+
+        $this->assertSame(FlightSession::sole()->id, $passenger->fresh()->boarded_flight_session_id);
+        $this->assertSame(2, PassengerEvent::where('type', PassengerEvent::RECONNECTED)->count());
+    }
+
+    public function test_after_the_grace_period_off_the_network_the_passengers_go_back(): void
+    {
+        $passenger = $this->airborneWithPassenger();
+
+        $this->offline($this->grace() + 1);
+        $this->assertSame(0, FlightSession::count());
+        $this->assertSame(['waiting', 'YSSY'], [$passenger->fresh()->status, $passenger->fresh()->current_icao]);
+
+        // Too late: a new flight, which never saw its takeoff
+        $this->poll('YSSY', 300, logon: '2026-12-08 09:10:00');
+        $this->assertNull(FlightSession::sole()->departed_at);
+        $this->assertSame('waiting', $passenger->fresh()->status);
+    }
+
+    public function test_reconnecting_for_a_different_flight_does_not_carry_the_passengers(): void
+    {
+        $passenger = $this->airborneWithPassenger();
+
+        $this->offline(2);
+        $this->poll('YMML', 0, dep: 'YMML', arr: 'YSSY', logon: '2026-12-08 09:05:00');
+
+        $this->assertSame(2, FlightSession::count()); // the old one waits out its grace period
+        $this->offline($this->grace());
+        $this->assertSame('waiting', $passenger->fresh()->status);
     }
 
     public function test_a_flight_seen_from_takeoff_to_landing_is_recorded(): void

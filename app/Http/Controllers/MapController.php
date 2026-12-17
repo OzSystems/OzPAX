@@ -33,9 +33,7 @@ class MapController extends Controller
     }
 
     /**
-     * Same shape as the All History map, but windowed to the trailing
-     * 8 weeks (the same window CalculateAirportTiers uses) rather than
-     * all-time, and with tier-styled airport icons matching the live map.
+     * The history map for the trailing 8 weeks, with tier-styled airports.
      */
     public function recent()
     {
@@ -48,9 +46,7 @@ class MapController extends Controller
     }
 
     /**
-     * VATSpy's FIR/sector boundary polygons, filtered down to the VATPAC
-     * division only - the FIRs actually shown on our maps - rather than the
-     * full ~2MB worldwide dataset (see FirBoundaries for the fetch/cache).
+     * VATPAC's FIR boundaries only, not the whole ~2MB world dataset.
      */
     public function firBoundaries(FirBoundaries $firBoundaries): JsonResponse
     {
@@ -64,19 +60,14 @@ class MapController extends Controller
 
     public function liveFlights(): JsonResponse
     {
-        // Includes on-ground sessions (parked/taxiing, pre-departure) as
-        // well as airborne ones, so a flight sitting on the ground with a
-        // waiting/boarding manifest and a known destination is visible on
-        // the map, not just flights already in the air.
+        // On-ground sessions too, not just airborne ones.
         $sessions = FlightSession::whereIn('status', ['airborne', 'on_ground'])
             ->whereNotNull('lat')
             ->whereNotNull('lon')
             ->with('boardedPassengers.name')
             ->get(['id', 'callsign', 'dep', 'arr', 'aircraft_icao', 'altitude', 'groundspeed', 'heading', 'lat', 'lon', 'status', 'connected_on_ground']);
 
-        // Keyed lookup rather than one query per session - same fallback
-        // AircraftType::FALLBACK_MAX_PAX PassengerBoardingEngine uses, so
-        // the map's "fill" always agrees with what boarding actually used.
+        // Same FALLBACK_MAX_PAX as boarding, so the map's fill agrees with it.
         $capacityByType = AircraftType::pluck('max_pax', 'icao_type');
 
         $features = $sessions->map(function (FlightSession $session) use ($capacityByType) {
@@ -113,11 +104,8 @@ class MapController extends Controller
     }
 
     /**
-     * Per-airport counts of currently in-progress sessions (on the ground
-     * awaiting departure, or airborne) - how much live traffic is
-     * going/coming from each airport right now. Also includes any airport
-     * with waiting passengers but no live pilot activity, so those airports
-     * still appear on the map (with zero flight counts).
+     * Live departures and arrivals per airport, plus airports with only
+     * waiting passengers.
      */
     public function liveAirports(): JsonResponse
     {
@@ -129,9 +117,7 @@ class MapController extends Controller
     }
 
     /**
-     * The live map's "More stats": every itinerary generated in the last ITINERARY_STATS_HOURS, by where it is now -
-     * reached its destination, at a stop part way (waiting, with a flight already taken), on a flight (boarded),
-     * still waiting to start, stranded or cancelled.
+     * "More stats": passengers generated in the last ITINERARY_STATS_HOURS, by where they are now.
      */
     public function liveItineraryStats(): JsonResponse
     {
@@ -154,9 +140,7 @@ class MapController extends Controller
     }
 
     /**
-     * Per-airport waiting-passenger aggregates - total count and a
-     * destination breakdown - for the live map's passenger layer. Merged
-     * client-side onto the airports GeoJSON feature by icao (see live.js).
+     * Waiting passengers per airport, by destination; live.js merges it onto the airports.
      */
     public function livePassengers(): JsonResponse
     {
@@ -188,12 +172,7 @@ class MapController extends Controller
     }
 
     /**
-     * The 50 currently-active passengers (still waiting or boarded - not
-     * completed/stranded) who've taken the most flights since being
-     * generated, for the live map's minimisable "Most travelled" side
-     * panel. Ranked by completed-leg count, not time waited or distance -
-     * a passenger who's connected through several flights is the
-     * interesting one to watch, regardless of how far any single leg was.
+     * "Most travelled": the 50 active passengers who have taken the most flights.
      */
     public function liveMostTravelled(): JsonResponse
     {
@@ -215,17 +194,7 @@ class MapController extends Controller
     }
 
     /**
-     * A single passenger's identity, current status, and ordered journey
-     * history so far - shown when a passenger is clicked on the live map.
-     *
-     * The displayed "origin" is the passenger's true starting airport (the
-     * first completed leg's departure, if any) rather than
-     * Passenger::$origin_icao, which rolls forward to the current leg's
-     * base at every interim stop - see PassengerBoardingEngine::handleLegCompleted.
-     */
-    /**
-     * A passenger waiting at this airport picked at random, optionally only those bound for ?destination - so a
-     * developer can open one from an airport's popup. Developers only (see routes/web.php).
+     * A random passenger waiting here, optionally bound for ?destination.
      */
     public function randomPassenger(Request $request, string $icao): JsonResponse
     {
@@ -243,8 +212,7 @@ class MapController extends Controller
     }
 
     /**
-     * Every direct and connecting option a waiting passenger has from where they are - see PassengerOptions.
-     * Developers only (see routes/web.php).
+     * Every direct and connecting option a waiting passenger has (PassengerOptions).
      */
     public function passengerOptions(Passenger $passenger, PassengerOptions $options): JsonResponse
     {
@@ -253,6 +221,10 @@ class MapController extends Controller
         return response()->json($options->for($passenger));
     }
 
+    /**
+     * A passenger and their journey so far. Origin is the first leg's
+     * departure, as origin_icao moves on at each stop.
+     */
     public function passengerDetail(Passenger $passenger): JsonResponse
     {
         $passenger->load(['name', 'history' => fn ($q) => $q->orderBy('landed_at'), 'boardedSession']);
@@ -260,8 +232,7 @@ class MapController extends Controller
         $origin = $passenger->history->first()->dep ?? $passenger->origin_icao;
         $session = $passenger->status === 'boarded' ? $passenger->boardedSession : null;
 
-        // Every airport the route on the map touches, so it can be drawn even where an airport has no live
-        // traffic (the map only has coordinates for airports in its current data).
+        // Coordinates for every airport on the route, as the map may not have them.
         $icaos = array_values(array_unique(array_filter([
             $origin, $passenger->destination_icao, $passenger->current_icao, $session?->arr,
             ...$passenger->history->pluck('dep')->all(), ...$passenger->history->pluck('arr')->all(),
@@ -305,8 +276,7 @@ class MapController extends Controller
     }
 
     /**
-     * Per-airport counts of completed, historically-recorded flights, using
-     * the (possibly rerouted) dep/arr - not the originally-observed values.
+     * Recorded flights per airport, by the rerouted dep/arr.
      */
     public function pastAirports(): JsonResponse
     {
@@ -363,10 +333,7 @@ class MapController extends Controller
     }
 
     /**
-     * One LineString per unique airport pair (both directions combined),
-     * using the (possibly rerouted) dep/arr, with a directional breakdown
-     * (a->b vs b->a) and a breakdown of any originally-observed pairs that
-     * got rerouted into this one.
+     * One line per airport pair, with counts each way and the filed pairs rerouted into it.
      */
     public function pastRoutes(): JsonResponse
     {
@@ -445,10 +412,7 @@ class MapController extends Controller
     }
 
     /**
-     * The cutoff used by the Recent map - kept in lockstep with
-     * CalculateAirportTiers's own window rather than a separately
-     * hardcoded number, so "recent" always means the same thing as a
-     * airport's tier.
+     * The Recent map's cutoff: the same window as airport tiers.
      */
     private function recentSince(): Carbon
     {
@@ -461,19 +425,15 @@ class MapController extends Controller
      */
     private function airportsWithCoords($icaos)
     {
-        // lat=0 AND lon=0 together is the "unresolved coordinates" sentinel
-        // set by RecordVatsimFlights::resolveAirport() - exclude those.
+        // 0,0 means coordinates unknown.
         return Airport::whereIn('icao', $icaos)
             ->where(fn ($q) => $q->where('lat', '!=', 0)->orWhere('lon', '!=', 0))
             ->get(['icao', 'name', 'lat', 'lon', 'tier', 'movements_8w']);
     }
 
     /**
-     * A straight two-point line, with the second point's longitude shifted
-     * by a multiple of 360 so it's within 180deg of the first. Mapbox GL
-     * draws LineStrings using the raw longitudes given, so a route between
-     * e.g. lon 179 and lon -179 (a short hop across the antimeridian) would
-     * otherwise be drawn the "long way" - stretching across the entire map.
+     * A two-point line with the second longitude shifted within 180° of the
+     * first, so a route across the antimeridian isn't drawn the long way.
      */
     private function antimeridianSafeLine(float $lonA, float $latA, float $lonB, float $latB): array
     {

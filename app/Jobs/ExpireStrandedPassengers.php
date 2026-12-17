@@ -13,27 +13,10 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Marks a waiting passenger stranded for either of two reasons: (1)
- * config('passengers.expiry_days') has passed with no movement
- * (last_movement_at never reset by a boarding or a landing - see
- * PassengerBoardingEngine), or (2) their destination has become
- * unreachable from wherever they currently are, under today's traffic-graph
- * rules (see TrafficGraphService).
- *
- * (2) exists because an itinerary that was genuinely reachable at
- * generation time can be retroactively invalidated by a later config
- * change (e.g. raising min_connection_flights or hop_min_tier tightens
- * what counts as a plausible connection) - GeneratePassengerItineraries
- * only ever checks reachability once, at creation, and never revisits it.
- * PassengerBoardingEngine already correctly refuses to ever board such a
- * passenger onto a connection (a candidate needs a real onward route to
- * score above 0 - see resolvePreferredCandidate), so leaving them "waiting"
- * for the full expiry window is pointless - if the graph proves the trip
- * can never happen at all, there's no reason to wait for the timer too.
- *
- * Stranding is what feeds the dampening signal GeneratePassengerItineraries
- * reads when sizing future demand at an airport that keeps failing to
- * move its passengers on.
+ * Strands waiting passengers who haven't moved in expiry_days, or whose
+ * destination can no longer be reached from where they are under today's
+ * rules (boarding would never take them anyway). Strandings hold back future
+ * generation at that airport.
  */
 class ExpireStrandedPassengers implements ShouldQueue
 {
@@ -74,7 +57,7 @@ class ExpireStrandedPassengers implements ShouldQueue
             $passenger->update(['status' => 'stranded']);
 
             PassengerEvent::record([$passenger->id], PassengerEvent::STRANDED, $passenger->current_icao, $isTimedOut
-                ? "No flight in ".config('passengers.expiry_days')." days at {$passenger->current_icao}, so stranded."
+                ? 'No flight in '.config('passengers.expiry_days')." days at {$passenger->current_icao}, so stranded."
                 : "No route from {$passenger->current_icao} to {$passenger->destination_icao} any more, so stranded.");
 
             $isTimedOut ? $timedOut++ : $unreachable++;

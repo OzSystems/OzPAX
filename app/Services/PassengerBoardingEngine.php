@@ -18,21 +18,11 @@ use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
- * Decides, live, which waiting passengers board which real VATSIM flights -
- * called from three exact points in RecordVatsimFlights where it already
- * observes the relevant session state transitions. A passenger's itinerary
- * is only ever an origin/destination pair (see GeneratePassengerItineraries)
- * - the actual route is discovered here, one hop at a time: every time a
- * flight's manifest is decided, the decision only ever looks at flights
- * currently on the ground *right now* at that one airport, never planning
- * further ahead than the immediate next leg.
+ * Decides which waiting passengers board which flights, one flight at a time:
+ * each decision looks only at the flights on the ground at that airport now.
  *
- * Boarding lock timing: a session's manifest is decided once, at whichever
- * of two triggers fires first - the aircraft starting to move on the ground,
- * or the current time coming within config('passengers.boarding_lock_minutes_before_deptime')
- * minutes of its filed departure time - never at the moment liftoff is
- * witnessed (by then the aircraft may have been taxiing for minutes, too
- * late for a realistic boarding cutoff). See maybeLockBoarding().
+ * A manifest is decided once, when the aircraft starts to move or comes within
+ * boarding_lock_minutes_before_deptime of its filed departure time.
  */
 class PassengerBoardingEngine
 {
@@ -41,10 +31,8 @@ class PassengerBoardingEngine
     ) {}
 
     /**
-     * Checks whether this session's boarding should lock on this poll, and
-     * if so, decides and commits its manifest. Returns whether a lock
-     * happened (the caller is responsible for persisting boarding_locked_at
-     * on the session - this method never saves the session itself).
+     * Decides the manifest if boarding should lock now. Returns whether it
+     * locked; the caller saves boarding_locked_at.
      *
      * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
      */
@@ -66,9 +54,7 @@ class PassengerBoardingEngine
             return false;
         }
 
-        // Only a flight leaving a VATPAC airport (domestic or outbound) has a manifest to decide: passengers start at
-        // VATPAC airports and never connect at an international one, so nobody is ever waiting at one. A flight
-        // leaving one still closes its doors, with nothing decided and nothing recorded for the console.
+        // Nobody ever waits at an international airport, so there's nothing to decide there.
         if (! InternationalDestination::where('icao', $reroutedDep)->exists()) {
             $this->handleBoardingLock($session, $reroutedDep, $reroutedArr, $router, $airportRecords);
         }
@@ -77,12 +63,8 @@ class PassengerBoardingEngine
     }
 
     /**
-     * Decides and commits this flight's manifest, and records how it was decided for the passenger decision console
-     * (BoardingDecision; who won a seat is a PassengerEvent).
-     *
-     * Every waiting passenger here shares a current airport and the same flights on the ground, so the decision only
-     * differs by destination and by flights already taken. It is worked out once per such group, not once per
-     * passenger - an airport can have thousands waiting.
+     * Boards the manifest and records the decision for the console. Decisions
+     * are made once per destination and flights-taken group, not per passenger.
      *
      * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
      */
@@ -113,10 +95,7 @@ class PassengerBoardingEngine
 
             $candidates = $this->assessConnections($candidates, $reroutedDep, $airports);
 
-            // How many real flights each waiting passenger has already taken on
-            // their CURRENT itinerary - see decideGroup's max_hops rule.
-            // passenger_flight_history is the only durable record of this, and a
-            // passenger row is never reused across itineraries.
+            // Flights each passenger has taken so far, for the max_hops rule.
             $legsTakenByPassenger = PassengerFlightHistory::whereIn('passenger_id', $waiting->pluck('id'))
                 ->select('passenger_id', DB::raw('count(*) as legs'))
                 ->groupBy('passenger_id')
@@ -135,9 +114,8 @@ class PassengerBoardingEngine
             }
         }
 
-        // Anyone flying straight to their destination is seated before anyone connecting - except a connecting
-        // passenger who has already waited connection_priority_after_hours here, who competes for the first seats
-        // alongside them (still weighted by how long each has waited, see fillSeats).
+        // Direct passengers are seated first, along with connecting ones who
+        // have waited connection_priority_after_hours.
         $priorityAfter = Carbon::now()->subHours((int) config('passengers.connection_priority_after_hours'));
         [$longWaits, $connections] = $connections->partition(
             fn (Passenger $passenger) => $passenger->last_movement_at !== null && $passenger->last_movement_at <= $priorityAfter
@@ -195,11 +173,8 @@ class PassengerBoardingEngine
     }
 
     /**
-     * Every other on-ground session departing from the same (rerouted)
-     * airport, evaluated fresh on every call - no persisted preference
-     * state, so this always reflects exactly what's on the ground right
-     * now. Self-loops (a candidate arriving back at its own departure
-     * airport) are excluded - never a useful connection.
+     * This flight and every other one on the ground here, except any that
+     * would land back where they started.
      *
      * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
      * @return array<int, array{session_id: int, callsign: string, arr: string, this: bool}>
@@ -217,14 +192,7 @@ class PassengerBoardingEngine
             $pool[] = ['session_id' => $session->id, 'callsign' => $session->callsign, 'arr' => $reroutedArr, 'this' => true];
         }
 
-        // Only siblings that could genuinely still take passengers count as
-        // alternatives: connected_on_ground (actually parked at their filed
-        // departure - excludes e.g. a pilot sitting at their ARRIVAL field
-        // after landing with the old plan still filed, whose dep still says
-        // this airport) and not yet locked (a locked manifest never
-        // re-evaluates, so it will never board anyone else). Without this,
-        // a passenger could "prefer" a sibling that can never carry them,
-        // skip this real flight, and then miss that one too.
+        // Only flights that can still board: parked at their departure and not yet locked.
         $siblings = FlightSession::where('status', 'on_ground')
             ->where('connected_on_ground', true)
             ->whereNull('boarding_locked_at')
@@ -251,19 +219,12 @@ class PassengerBoardingEngine
     }
 
     /**
-     * Whether each flight on the ground could be a CONNECTION from here at all, which depends only on the flight and
-     * this airport, never on the passenger - so it's settled once per lock. 'connect' is null when it could, otherwise
-     * why not:
+     * Whether each flight could be a connection from here; 'connect' is null if
+     * so, otherwise why not:
      *
-     * - international: it lands at a curated international_destinations hub. Every dep/arr has already been collapsed
-     *   by InternationalDestinationRouter to the nearest curated hub, so there is no real network data behind a route
-     *   between two overseas hubs, only incidental shared domestic connectivity - a passenger bound for Honolulu must
-     *   never connect via Singapore. A flight straight to the passenger's own destination is still boarded (rule 1).
-     * - below_hop_tier: it lands below config('passengers.hop_min_tier'), which the traffic graph never routes
-     *   through (see TrafficGraphService).
-     * - weak_leg: this leg has been flown fewer than config('passengers.min_connection_flights') times in the
-     *   trailing window - not a connection anyone could expect to catch. Without this a passenger at YPAD could board
-     *   YPAD->YAYE purely because YAYE scores well onward, with no YPAD->YAYE flights on record.
+     * - international: never connect overseas (a direct flight still boards).
+     * - below_hop_tier: lands below hop_min_tier.
+     * - weak_leg: this leg was flown fewer than min_connection_flights times.
      *
      * @param  array<int, array{session_id: int, callsign: string, arr: string, this: bool}>  $candidates
      * @param  Collection<string, Airport>  $airports
@@ -290,31 +251,19 @@ class PassengerBoardingEngine
     }
 
     /**
-     * What every waiting passenger at $current bound for $destination, with $legs flights already taken, picks from
-     * the flights on the ground - with the reason, for the console. In order:
+     * Which flight, if any, passengers here bound for $destination with $legs
+     * flights taken should board, with the reason for the console. In order:
      *
-     * 1. Any flight to their destination wins outright (is_terminus) - the first one, so this flight when it is one.
-     * 2. A connection always means at least one more flight after it, so one is only taken while that still fits in
-     *    config('passengers.max_hops') flights. With 3, anyone who has flown twice must be on a flight to their
-     *    destination. Without this a passenger finding a real (but wrong-direction) connection at every stop could
-     *    ride any number of flights, since no decision plans more than one flight ahead.
-     * 3. A destination normally served direct - a Tier 1 to Tier 1 pair, or config('passengers.direct_flight_threshold')
-     *    or more direct flights on record - is worth holding out for rather than connecting.
-     * 4. Only flights that could be a connection from here at all (assessConnections).
-     * 5. Only flights that land closer (great-circle) to the destination than here. Otherwise a spoke with one strong
-     *    edge to a hub inherits that hub's whole reach and scores as a connection - e.g. YMML->YMHB once carried 189
-     *    passengers bound all over the world, because Hobart's real link to Sydney "proves" a route almost anywhere.
-     *    A stop with no coordinates on record is kept: unknown isn't evidence of being farther away.
-     * 6. Ranked by the fewest flights still needed after it - a stop with a direct route on (flown at least
-     *    min_connection_flights times their way) beats one that needs another stop, even if the trip was generated
-     *    as a two-stop. Among stops with a direct route on, the likelier direct flight on wins, every way on only
-     *    breaking ties; among the rest, the chance of getting there from where it lands, counting every way on
-     *    (TrafficGraphService::waysOn: a direct flight on at any count, and each next stop that passes these rules,
-     *    never back through here), ties going to the busier (lower) tier. A stop needs at least one way on with every
-     *    leg flown at least min_connection_flights times to count at all. No route on at all means the passenger waits rather than guessing, and
-     *    ExpireStrandedPassengers strands anyone whose destination is unreachable anyway.
-     * 7. Waiting is a choice too: a connection is only taken if its chance beats waiting here for a direct flight
-     *    (the direct route's legChance).
+     * 1. A flight to their destination wins outright.
+     * 2. A connection is only taken if it still fits within max_hops flights.
+     * 3. A destination usually flown direct (Tier 1 to Tier 1, or at least
+     *    direct_flight_threshold flights) waits for a direct flight.
+     * 4. Only flights that can be a connection (assessConnections).
+     * 5. Only stops closer to the destination than here; unknown positions are kept.
+     * 6. Fewest flights still needed wins; then the likelier direct flight on,
+     *    or the chance over every way on (TrafficGraphService::waysOn); ties go
+     *    to the busier tier. A stop with no way on is never picked.
+     * 7. A connection is only taken if it beats waiting for a direct flight.
      *
      * @param  array<int, array{session_id: int, callsign: string, arr: string, this: bool, flights: int, tier: ?int, connect: ?string}>  $candidates
      * @param  Collection<string, Airport>  $airports
@@ -397,9 +346,7 @@ class PassengerBoardingEngine
         $bestChance = 0.0;
 
         foreach ($closer as $candidate) {
-            // Flights still needed after this one: 1 if a direct route on clears the minimum, else 2 (or more) via
-            // another stop. Ranked by TrafficGraphService::stopRank: fewer flights first; with one more, by that
-            // direct flight's chance; with two, by every way on from where it lands.
+            // Flights still needed after this one: 1 with a direct route on, else 2 or more.
             $directOnward = (int) ($edges[$candidate['arr']][$destination] ?? 0);
             $needed = $directOnward >= $minConnectionFlights ? 1 : 2;
             $ways = $this->trafficGraph->waysOn($candidate['arr'], $destination, $hopsLeft, $current);
@@ -492,10 +439,8 @@ class PassengerBoardingEngine
     }
 
     /**
-     * Weighted random selection without replacement (Efraimidis-Spirakis),
-     * weighted by how long each passenger has been waiting at their current
-     * stop - the standard approach for "sample K of N, biased by weight, in
-     * one pass" without needing repeated re-normalisation.
+     * Weighted sample without replacement (Efraimidis-Spirakis), weighted by
+     * how long each passenger has waited.
      *
      * @param  Collection<int, Passenger>  $passengers
      * @return Collection<int, Passenger>
@@ -514,15 +459,11 @@ class PassengerBoardingEngine
 
         return $passengers
             ->map(function (Passenger $passenger) use ($now) {
-                // Carbon 3's diffIn*() is signed ($now->diffInSeconds($past)
-                // is negative), so the absolute flag is required - without
-                // it every passenger floored to a weight of 1 and selection
-                // was uniform rather than biased toward the longest-waiting.
+                // Carbon 3's diffIn*() is signed, hence the absolute flag.
                 $waitedSeconds = max(1, (int) $now->diffInSeconds($passenger->last_movement_at ?? $now, true));
                 $u = mt_rand(1, mt_getrandmax() - 1) / mt_getrandmax();
 
-                // ln(u)/w orders identically to u^(1/w) but avoids every key
-                // collapsing toward 1.0 for week-long waits.
+                // ln(u)/w orders like u^(1/w) without collapsing toward 1 for long waits.
                 return ['passenger' => $passenger, 'key' => log($u) / $waitedSeconds];
             })
             ->sortByDesc('key')
@@ -532,10 +473,7 @@ class PassengerBoardingEngine
     }
 
     /**
-     * VATSIM's filed deptime is a bare HHMM UTC string with no date. If the
-     * parsed time looks well in the past relative to now, it's assumed to
-     * mean tomorrow (handles a flight filed just before UTC midnight that
-     * hasn't pushed back yet) rather than being treated as hours overdue.
+     * deptime is HHMM UTC with no date; more than 6 hours past means tomorrow.
      */
     private function withinDeptimeWindow(?string $deptime, Carbon $now): bool
     {
@@ -566,21 +504,10 @@ class PassengerBoardingEngine
     }
 
     /**
-     * Hook 2 - a session has just landed. Logs the completed leg for every
-     * boarded passenger and advances them: onward to 'waiting' at the new
-     * airport, or 'completed' (and their name released) if this was their
-     * final destination.
-     *
-     * origin_icao is rolled forward to the new airport alongside
-     * current_icao (kept equal) whenever the passenger isn't yet home - it
-     * tracks "where this leg of the journey is being planned from", not a
-     * permanently fixed trip-start, matching how the connection decision
-     * itself resets fresh at every interim stop (see decideGroup).
-     * This is also what keeps handleDisconnect's "return to origin" correct:
-     * a mid-journey disconnect sends the passenger back to their last stable
-     * stop, not all the way back to where their whole journey began. The
-     * true original departure point remains fully recoverable from the
-     * first passenger_flight_history row.
+     * A flight landed: log the leg and move each passenger on, to waiting at
+     * the new airport or completed. origin_icao moves with them, so a later
+     * disconnect returns them to their last stop; the trip's real start is in
+     * the first passenger_flight_history row.
      */
     public function handleLegCompleted(FlightSession $session, Flight $flight): void
     {
@@ -620,11 +547,8 @@ class PassengerBoardingEngine
     }
 
     /**
-     * Hook 3 - a session has been pruned as disconnected (never landed), or
-     * its landing couldn't be recorded as a flight (same airport, or faster
-     * than any aircraft). Boarded passengers return to their origin airport,
-     * per README's documented disconnect behaviour, and re-enter the waiting
-     * pool.
+     * A flight disconnected or its landing couldn't be counted: everyone on
+     * board goes back to waiting at their origin.
      */
     public function handleDisconnect(FlightSession $session, ?string $why = null): void
     {
@@ -648,12 +572,8 @@ class PassengerBoardingEngine
     }
 
     /**
-     * Safety net: any 'boarded' passenger whose flight session no longer
-     * exists can never be resolved by handleLegCompleted or handleDisconnect
-     * (both key on a live session id), and ExpireStrandedPassengers only
-     * looks at 'waiting' passengers - so without this they'd sit 'boarded'
-     * forever, counted against the global cap and their origin's headroom.
-     * Treated exactly like a disconnect: back to origin, waiting.
+     * Safety net: boarded passengers whose session is gone are treated as a
+     * disconnect, or they would stay boarded forever.
      *
      * @return int Passengers recovered.
      */

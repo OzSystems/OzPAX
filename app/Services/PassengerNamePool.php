@@ -7,13 +7,8 @@ use App\Models\PassengerName;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
- * A shared pool of realistic names (config('passengers.name_pool.target'), filled from randomuser.me by
- * TopUpPassengerNamePool) that every passenger draws from at random. Names are reused freely: with a pool this size
- * two travellers rarely share one, and when they do it is no stranger than two John Smiths on one flight. Names
- * used to be held by one passenger at a time and handed back when their trip ended, which left every passenger
- * generated while they were all taken without a name.
- *
- * passenger_names.in_use is left over from that and no longer read.
+ * The shared name pool every passenger draws from at random, with repeats.
+ * passenger_names.in_use is no longer read.
  */
 class PassengerNamePool
 {
@@ -63,8 +58,7 @@ class PassengerNamePool
     }
 
     /**
-     * Gives a name to every passenger still under way who has none - generated while the pool was empty, or before
-     * names were reused. They show as "Passenger #id" until then.
+     * Names every active passenger who has none (shown as "Passenger #id").
      *
      * @return int Passengers named.
      */

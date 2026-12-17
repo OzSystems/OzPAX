@@ -9,11 +9,8 @@ use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Airports resolved on the fly via Airlabs (see RecordVatsimFlights::resolveAirport)
- * used to always be flagged is_vatpac=false, regardless of where they actually
- * are - only airports present in VATSpy's own dataset (fir_code non-null) got a
- * real is_vatpac/fir_code. This one-off sweep re-checks every such airport's
- * coordinates against the VATPAC FIR boundaries and fixes the flag/fir_code.
+ * Re-checks airports not from VATSpy against the VATPAC FIR boundaries and
+ * fixes is_vatpac and fir_code.
  */
 class ReclassifyVatpacAirports implements ShouldQueue
 {

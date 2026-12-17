@@ -4,8 +4,11 @@ namespace App\Jobs;
 
 use App\Models\AircraftType;
 use App\Models\Airport;
+use App\Models\BoardingDecision;
 use App\Models\Flight;
 use App\Models\FlightSession;
+use App\Models\Passenger;
+use App\Models\PassengerEvent;
 use App\Services\AircraftEnginesDatabaseClient;
 use App\Services\AirlabsClient;
 use App\Services\FirBoundaries;
@@ -34,14 +37,8 @@ class RecordVatsimFlights implements ShouldQueue
     // Below this groundspeed, close to the arrival field, a session is landed.
     private const LANDED_GROUNDSPEED_KT = 40;
 
-    // Radius used both to confirm a landing near the arrival field and to
-    // confirm a session was first sighted on the ground at its departure
-    // field (as opposed to somewhere else, e.g. a mid-route ground stop).
+    // How close counts as "at" an airport, for landings and for being parked at the departure.
     private const AIRPORT_PROXIMITY_RADIUS_NM = 3;
-
-    // A session not seen in this many minutes is treated as a disconnect and
-    // discarded, per README S1 - mid-flight disconnects don't count as flights.
-    private const DISCONNECT_AFTER_MINUTES = 10;
 
     // No flight averages more than this airport to airport (an airliner in a
     // strong jetstream is around 650). Anything faster is not one flight
@@ -73,15 +70,8 @@ class RecordVatsimFlights implements ShouldQueue
             ])
             ->toArray();
 
-        // Airports we've already attempted to resolve via Airlabs this run,
-        // so a burst of pilots sharing the same unresolved ICAO only costs
-        // one API call.
+        // So each unknown airport or aircraft type is looked up once per run.
         $resolvedThisRun = [];
-
-        // Every aircraft ICAO type already known to aircraft_types - grown
-        // in place as new types are resolved (see resolveAircraftType), so
-        // a burst of pilots filing the same not-yet-seen type this run only
-        // triggers one lookup/insert.
         $knownAircraftTypes = AircraftType::pluck('icao_type')->flip()->all();
 
         $router = new InternationalDestinationRouter;
@@ -135,6 +125,11 @@ class RecordVatsimFlights implements ShouldQueue
             'logon_time' => $logonTime,
         ]);
 
+        // A reconnect has a new logon_time, so a new session: carry on the dropped one's flight.
+        if (! $session->exists) {
+            $this->takeOverDroppedSession($session, $dep, $arr, $now);
+        }
+
         $wasAirborne = $session->status === 'airborne';
         $wasOnGround = $session->exists && $session->status === 'on_ground';
         $groundspeed = (int) ($pilot->groundspeed ?? 0);
@@ -152,38 +147,21 @@ class RecordVatsimFlights implements ShouldQueue
         $session->last_seen_at = $now;
 
         if ($wasOnGround && $isAirborneNow) {
-            // We watched this session transition from on_ground to airborne -
-            // a genuinely observed departure, but only counted as one when it
-            // happened at the filed departure field. After landing, a pilot
-            // gets a fresh session with the OLD plan still filed (dep = where
-            // they came from, arr = the field they are now at); taking off
-            // again from there without refiling (circuits, pattern work) and
-            // landing back would otherwise record dep -> arr as a flight of a
-            // few minutes, over and over. Where the departure's position isn't
-            // known, it is counted as before.
+            // A departure we watched, counted only at the filed departure field:
+            // after landing, the old plan stays filed, and circuits there would
+            // otherwise record dep -> arr again and again.
             $session->status = 'airborne';
             if (! $this->hasKnownPosition($dep, $airportRecords) || $this->isAtAirport($pilot, $dep, $airportRecords)) {
                 $session->departed_at = $now;
             }
         } elseif (! $session->exists) {
-            // First sighting of this session. If it's already airborne, we
-            // never witnessed the actual departure, so departed_at stays null
-            // rather than being backfilled to "now".
+            // First sighting. Already airborne means we never saw the departure.
             $session->status = $isAirborneNow ? 'airborne' : 'on_ground';
             $session->connected_on_ground = ! $isAirborneNow && $this->isAtAirport($pilot, $dep, $airportRecords);
         } elseif ($session->status === 'on_ground' && ! $session->connected_on_ground && ! $isAirborneNow && $session->boarding_locked_at === null) {
-            // A pilot flying several legs on one connection gets a fresh
-            // session after each landing (the landed one is deleted), first
-            // sighted at the field they just landed at while the OLD plan
-            // (dep = where they came from) is still filed - so
-            // connected_on_ground starts false. Once they refile with this
-            // field as the new departure, they are genuinely parked at
-            // their departure, so let them board passengers. Only ever
-            // upgraded false -> true, and only for a session we have
-            // physically seen on the ground (status on_ground can't be
-            // reached from a first-sighted-airborne session without
-            // landing), so this doesn't reopen boarding for flights picked
-            // up mid-air.
+            // After a landing the next session starts with the old plan filed,
+            // so connected_on_ground starts false. Once they refile from this
+            // field they're parked at their departure and can board.
             $session->connected_on_ground = $this->isAtAirport($pilot, $dep, $airportRecords);
         }
 
@@ -204,12 +182,7 @@ class RecordVatsimFlights implements ShouldQueue
                 }
             }
 
-            // Stopped moving, but not at the filed arrival - check whether
-            // it's actually down at some OTHER real airport (a diversion)
-            // rather than treating "stopped somewhere unexpected" as still
-            // mid-flight until the session eventually times out as a
-            // disconnect and its passengers get bounced all the way back
-            // to their origin instead of deboarding where they really are.
+            // Stopped away from the filed arrival: a diversion if it's at another airport.
             if (! $landed) {
                 $divertedTo = $this->findNearbyAirport((float) $pilot->latitude, (float) $pilot->longitude, $airportRecords, $vatpacIcaos);
                 $landed = $divertedTo !== null;
@@ -217,10 +190,7 @@ class RecordVatsimFlights implements ShouldQueue
         }
 
         if ($landed) {
-            // Only save flights we watched start (departed_at set) and end
-            // (landed while still connected) on VATSIM. A session first
-            // sighted already airborne has a null departed_at - we never
-            // witnessed its takeoff, so it doesn't count as a full flight.
+            // Only flights we watched from takeoff to landing are recorded.
             if ($session->departed_at !== null) {
                 $this->recordCompletedFlight($session, $now, $router, $airportRecords, $boardingEngine, $divertedTo);
             }
@@ -232,38 +202,12 @@ class RecordVatsimFlights implements ShouldQueue
             return;
         }
 
-        // Saved before the boarding-lock check (rather than at the very end)
-        // so a brand-new session already has an id to record as
-        // boarded_flight_session_id if boarding locks on this very poll.
+        // Saved first so a new session has an id to board passengers onto.
         $session->save();
 
-        // Both a departure and an arrival are required to identify a
-        // current airport and a candidate destination - a flight plan
-        // missing either (normaliseIcao returned null) has nothing for the
-        // boarding engine to key passengers/candidates against.
-        //
-        // connected_on_ground gates this rather than a same-poll "was this
-        // session first sighted airborne" check - that flag is only true on
-        // the exact poll a session is created, so by the very next poll
-        // $session->exists is already true and it silently stops
-        // protecting anything. connected_on_ground is set once at first
-        // sighting and never changes afterward, so it correctly keeps
-        // gating boarding shut on every later poll too - this is what let
-        // sessions that were only ever picked up mid-air (like FDX33,
-        // logon_time already airborne, departed_at never set) still end up
-        // with a full boarded manifest.
-        //
-        // ! $isAirborneNow additionally guards against a session whose
-        // takeoff and first-ever boarding-lock opportunity land on the same
-        // poll - e.g. a fast-departing aircraft whose brief taxi phase falls
-        // entirely between two polls, so this is the first time we see it
-        // moving at all and it's already airborne. Without this check,
-        // maybeLockBoarding would still fire using the current (airborne)
-        // groundspeed and lock a manifest onto a flight already in the air.
-        // A session that never triggers a boarding lock while still on the
-        // ground simply departs with no manifest - waiting passengers stay
-        // on the ground for the next flight that actually connects, rather
-        // than ever being assigned to one that's already left.
+        // Boarding needs a dep and arr, a session first seen parked at its
+        // departure (never one picked up mid-air), and to still be on the
+        // ground: a taxi missed between two polls leaves with no manifest.
         if ($session->boarding_locked_at === null && $session->connected_on_ground && ! $isAirborneNow && $dep !== null && $arr !== null) {
             $reroutedDep = $router->reroute($dep, $airportRecords);
             $reroutedArr = $router->reroute($arr, $airportRecords);
@@ -291,19 +235,7 @@ class RecordVatsimFlights implements ShouldQueue
     }
 
     /**
-     * Scans every known VATPAC airport for one within landing-proximity of
-     * the aircraft's current position - used when a session that was
-     * airborne stops moving somewhere other than its filed arrival, to
-     * recognise a diversion instead of leaving the session to eventually
-     * time out as a disconnect (which would bounce its passengers all the
-     * way back to their origin rather than deboarding where they actually
-     * are). $airportRecords is already the full in-memory dump of every
-     * airport's coordinates built once per run (see handle()), so this is a
-     * plain in-memory scan, not a database query - cheap enough for the
-     * rare case a session actually stops somewhere unplanned. Restricted to
-     * VATPAC airports since a real diversion lands at a real local
-     * alternate, never at some curated overseas international_destinations
-     * hub thousands of miles away.
+     * The nearest VATPAC airport within landing distance, for diversions.
      *
      * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
      * @param  Collection<string, int>  $vatpacIcaos
@@ -331,21 +263,13 @@ class RecordVatsimFlights implements ShouldQueue
         return $nearestIcao;
     }
 
-    // If Airlabs has already been asked about an airport within this many
-    // days and still came back with no altitude, don't ask again yet - stops
-    // an airport Airlabs simply has no data for from being re-queried on
-    // every single poll forever. Still retried eventually, in case Airlabs'
-    // coverage improves or the ICAO was a transient typo.
+    // How long before asking Airlabs again about an airport it had no altitude for.
     private const ALTITUDE_RETRY_AFTER_DAYS = 30;
 
     /**
-     * Backfill an airport from Airlabs when it's completely unknown, or when
-     * we already know it but are missing its runway elevation. Existing
-     * classification (is_vatpac/fir_code/is_pseudo from VATSpy) is never
-     * touched for an airport we already know - only genuinely missing
-     * fields are filled in. A brand-new airport gets its is_vatpac/fir_code
-     * determined geometrically, since it's by definition not in VATSpy (that's
-     * the only reason we're resolving it via Airlabs at all).
+     * Fills in an unknown airport, or a known one's missing elevation, from
+     * Airlabs. A known airport's VATSpy classification is never changed; a
+     * new one's FIR comes from the boundaries.
      *
      * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
      * @param  array<string, true>  $resolvedThisRun
@@ -368,8 +292,7 @@ class RecordVatsimFlights implements ShouldQueue
         $data = $airlabsClient->connectData($icao);
 
         if (! $data) {
-            // Stamp the attempt even on failure/no-match, so an ICAO Airlabs
-            // has never heard of doesn't get retried every single poll.
+            // Stamp the attempt so it isn't retried every poll.
             if ($existing !== null) {
                 Airport::where('icao', $icao)->update(['altitude_checked_at' => $checkedAt]);
                 $airportRecords[$icao]['altitude_checked_at'] = $checkedAt;
@@ -433,16 +356,10 @@ class RecordVatsimFlights implements ShouldQueue
     }
 
     /**
-     * Backfills aircraft_types on demand for any ICAO type filed on a
-     * relevant flight plan that isn't already known. AircraftType::TYPICAL_MAX_PAX
-     * (a curated, realistic-capacity list) is always checked first; only a
-     * type it doesn't cover falls back to AircraftEnginesDatabaseClient's
-     * certified seat count - that dataset reports each type's regulatory
-     * EXIT-LIMIT maximum (e.g. 853 for an A380, a density no real airline
-     * has ever flown), so it's a last resort, not a preferred source. A type
-     * neither source has anything for is still recorded (so it's never
-     * looked up again) with max_pax left null and is_estimate true, falling
-     * back to AircraftType::FALLBACK_MAX_PAX wherever seat capacity is read.
+     * Adds an aircraft type the first time it's filed. Seats come from the
+     * curated TYPICAL_MAX_PAX list first; the engines database gives exit-limit
+     * maximums, so it's only a fallback. An unknown type is still recorded,
+     * with max_pax null, so it isn't looked up again.
      *
      * @param  array<string, true>  $knownAircraftTypes
      */
@@ -464,15 +381,8 @@ class RecordVatsimFlights implements ShouldQueue
     }
 
     /**
-     * $divertedTo, when given, is a real VATPAC airport the aircraft
-     * actually landed at instead of its filed arrival (see
-     * findNearbyAirport) - it's used as-is for `arr` rather than passed
-     * through the international-reroute logic, since it's already a
-     * resolved VATPAC icao (reroute() would just return it unchanged
-     * anyway). `original_arr` still records what was actually filed, same
-     * as it always has, so a diversion is fully recoverable from the data
-     * even though `arr` (what boarding/stats treat as "where this flight
-     * really went") reflects reality instead.
+     * $divertedTo is the VATPAC airport actually landed at, used as arr;
+     * original_arr keeps what was filed.
      */
     private function recordCompletedFlight(
         FlightSession $session,
@@ -486,13 +396,8 @@ class RecordVatsimFlights implements ShouldQueue
         $arr = $divertedTo ?? $router->reroute($session->arr, $airportRecords);
 
         if ($dep !== null && $dep === $arr) {
-            // Same-airport circuits (e.g. training touch-and-goes) aren't a
-            // real route and would only pollute per-airport/route stats.
-            // This also covers a flight that diverted back to its own
-            // departure field - which CAN have a boarded manifest, so those
-            // passengers must be put back on the ground here (they're
-            // physically back at their origin) before the caller deletes
-            // the session, or they'd be stuck 'boarded' forever.
+            // Circuits aren't a route. A return to the departure field can
+            // have passengers on board, so put them back on the ground.
             $boardingEngine->handleDisconnect($session, "{$session->callsign} landed back at {$dep}, so back on the ground there.");
 
             Log::info("RecordVatsimFlights: skipped {$session->callsign} - departure and arrival are the same airport ({$dep})");
@@ -512,19 +417,7 @@ class RecordVatsimFlights implements ShouldQueue
             return;
         }
 
-        // Keyed on departed_at, not logon_time - logon_time is per VATSIM
-        // connection, not per flight plan, so a pilot flying several legs
-        // (e.g. an out-and-back) without ever disconnecting keeps the same
-        // logon_time throughout. Keying on it would let every leg after the
-        // first silently match that first leg's already-existing row
-        // instead of recording its own, and worse, hand handleLegCompleted
-        // a stale $flight - decided against the FIRST leg's dep/arr,
-        // scoring "did this passenger reach their destination" against the
-        // wrong airport for anyone boarded on a later leg. departed_at is
-        // unique per actual witnessed takeoff, so it correctly distinguishes
-        // every completed flight plan regardless of how many legs share one
-        // underlying connection (see the migration that changed the unique
-        // index to match).
+        // Keyed on departed_at, not logon_time: several legs can share one connection.
         $flight = Flight::firstOrCreate(
             [
                 'cid' => $session->cid,
@@ -549,9 +442,55 @@ class RecordVatsimFlights implements ShouldQueue
         Log::info("RecordVatsimFlights: recorded landed flight {$session->callsign} ({$dep} -> {$arr}){$note}");
     }
 
+    /**
+     * If the pilot dropped off within reconnect_grace_minutes with the same dep
+     * and arr, the new session takes over the old one's state, passengers and
+     * decisions, and the old one is deleted.
+     */
+    private function takeOverDroppedSession(FlightSession $session, ?string $dep, ?string $arr, Carbon $now): void
+    {
+        $dropped = FlightSession::where('cid', $session->cid)
+            ->where('last_seen_at', '<', $now) // not in this poll: off the network
+            ->where('last_seen_at', '>=', $now->copy()->subMinutes(config('passengers.reconnect_grace_minutes')))
+            ->where('dep', $dep)
+            ->where('arr', $arr)
+            ->latest('last_seen_at')
+            ->first();
+
+        if ($dropped === null) {
+            return;
+        }
+
+        $session->forceFill([
+            'dep' => $dropped->dep,
+            'arr' => $dropped->arr,
+            'aircraft_icao' => $dropped->aircraft_icao,
+            'lat' => $dropped->lat,
+            'lon' => $dropped->lon,
+            'status' => $dropped->status,
+            'relevant' => $dropped->relevant,
+            'connected_on_ground' => $dropped->connected_on_ground,
+            'departed_at' => $dropped->departed_at,
+            'boarding_locked_at' => $dropped->boarding_locked_at,
+            'last_seen_at' => $now,
+        ])->save();
+
+        $ids = Passenger::where('boarded_flight_session_id', $dropped->id)->pluck('id');
+        Passenger::whereIn('id', $ids)->update(['boarded_flight_session_id' => $session->id]);
+        BoardingDecision::where('flight_session_id', $dropped->id)->update(['flight_session_id' => $session->id]);
+
+        $away = max(1, (int) round($dropped->last_seen_at->diffInSeconds($now) / 60));
+        PassengerEvent::record($ids, PassengerEvent::RECONNECTED, null, "{$session->callsign} reconnected after about {$away} min off the network, so they stayed on board.");
+
+        $dropped->delete();
+
+        Log::info("RecordVatsimFlights: {$session->callsign} reconnected after about {$away} min - carried on the flight with {$ids->count()} passenger(s).");
+    }
+
     private function pruneDisconnected(PassengerBoardingEngine $boardingEngine, Carbon $now): void
     {
-        $stale = FlightSession::where('last_seen_at', '<', $now->copy()->subMinutes(self::DISCONNECT_AFTER_MINUTES))->get();
+        // Off the network for longer than the grace period: the flight is over (see takeOverDroppedSession)
+        $stale = FlightSession::where('last_seen_at', '<', $now->copy()->subMinutes(config('passengers.reconnect_grace_minutes')))->get();
 
         foreach ($stale as $session) {
             $boardingEngine->handleDisconnect($session);
