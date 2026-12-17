@@ -1,5 +1,5 @@
 import {
-    createMap, emptyCollection, addAirportsLayer, addFirBoundariesLayer, fetchJson,
+    emptyCollection, addAirportsLayer, fetchJson,
     DEPARTURE_COLOR, ARRIVAL_COLOR, legendDot, popupSection, popupTitle, arcCollection,
     TIER_COLOR_HEX, TIER_COLORS, TIER_RADIUS_EXPRESSION, attachLatProperty,
 } from './map-base.js';
@@ -8,7 +8,8 @@ const RECENT_AIRPORTS_URL = '/flights/recent/airports';
 const RECENT_ROUTES_URL = '/flights/recent/routes';
 const POLL_MS = 60_000; // historic totals only change as flights complete
 
-const map = createMap('map');
+let map;
+let ctx;
 
 const ROUTE_LAYERS = ['routes-glow', 'routes-lines'];
 
@@ -206,8 +207,12 @@ function renderStats() {
     stats.innerHTML = selectedIcao ? renderSelectedAirport(selectedIcao) : renderTopAirports();
 }
 
-map.on('load', async () => {
-    addFirBoundariesLayer(map);
+export async function mount(context) {
+    ctx = context;
+    map = ctx.map;
+    routesData = emptyCollection();
+    airportsData = emptyCollection();
+    selectedIcao = null;
 
     addAirportsLayer(map, {
         onClick: (feature) => selectAirport(feature.properties.icao),
@@ -277,18 +282,21 @@ map.on('load', async () => {
 
         e.preventDefault();
         flyToAirport(link.dataset.icao);
-    });
+    }, { signal: ctx.signal });
 
     const refresh = async () => {
-        airportsData = attachLatProperty(await fetchJson(RECENT_AIRPORTS_URL));
+        const [airports, routes] = await Promise.all([fetchJson(RECENT_AIRPORTS_URL), fetchJson(RECENT_ROUTES_URL)]);
+        if (!ctx.alive()) return;
+
+        airportsData = attachLatProperty(airports);
         map.getSource('airports')?.setData(airportsData);
 
-        routesData = await fetchJson(RECENT_ROUTES_URL);
+        routesData = routes;
         map.getSource('routes')?.setData(arcCollection(routesData));
 
         renderStats();
     };
 
     await refresh();
-    setInterval(refresh, POLL_MS);
-});
+    ctx.every(refresh, POLL_MS);
+}

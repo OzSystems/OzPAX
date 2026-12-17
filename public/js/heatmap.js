@@ -1,5 +1,5 @@
 import {
-    createMap, emptyCollection, addAirportsLayer, addFirBoundariesLayer, fetchJson,
+    emptyCollection, addAirportsLayer, fetchJson,
     DEPARTURE_COLOR, ARRIVAL_COLOR, legendDot, popupSection, popupTitle, arcCollection,
 } from './map-base.js';
 
@@ -10,7 +10,8 @@ const RANGE_URLS = {
 const POLL_MS = 60_000; // historic totals only change as flights complete
 const TOP_CORRIDORS_COUNT = 12;
 
-const map = createMap('map');
+let map;
+let ctx;
 
 let routesData = emptyCollection();
 let airportsData = emptyCollection();
@@ -234,8 +235,12 @@ function renderStats() {
     stats.innerHTML = renderRangeToggle() + (selectedIcao ? renderSelectedAirport(selectedIcao) : renderTopCorridors());
 }
 
-map.on('load', async () => {
-    addFirBoundariesLayer(map);
+export async function mount(context) {
+    ctx = context;
+    map = ctx.map;
+    routesData = emptyCollection();
+    airportsData = emptyCollection();
+    selectedIcao = null;
 
     map.addSource('heatmap-routes', { type: 'geojson', data: emptyCollection() });
 
@@ -314,7 +319,7 @@ map.on('load', async () => {
             flyToAirport(icaoLink.dataset.icao);
             selectAirport(icaoLink.dataset.icao);
         }
-    });
+    }, { signal: ctx.signal });
 
     const refresh = async () => {
         const urls = RANGE_URLS[range];
@@ -322,6 +327,7 @@ map.on('load', async () => {
             fetchJson(urls.airports),
             fetchJson(urls.routes),
         ]);
+        if (!ctx.alive()) return;
 
         airportsData = airports;
         // Busiest corridors last, so they draw on top of the criss-crossing
@@ -353,5 +359,5 @@ map.on('load', async () => {
     };
 
     await refresh();
-    setInterval(refresh, POLL_MS);
-});
+    ctx.every(refresh, POLL_MS);
+}

@@ -6,22 +6,24 @@ use App\Models\Airport;
 use App\Models\Flight;
 use App\Models\FlightSession;
 use App\Models\Passenger;
-use App\Models\PassengerFlightHistory;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * The homepage's figures: what's live right now, then flights, passengers and pilots over all time and the last 7
- * days, the last 14 days' flights day by day, and the week's busiest airports. Counts only - pilots are never named
+ * The homepage's figures: what's live right now, then flights, passengers and pilots over all time and the last 24
+ * hours, 7 days and 30 days, the last 14 days' flights day by day, and the week's busiest airports. Counts only - pilots are never named
  * (OzPAX keeps no names for them). Worked out at most every few minutes, so the homepage stays cheap.
  */
 class HomeStats
 {
-    private const CACHE_KEY = 'home.stats';
+    private const CACHE_KEY = 'home.stats.v2';
 
     private const CACHE_SECONDS = 300;
 
     private const CHART_DAYS = 14;
+
+    /** The periods under each card's total: key => hours back. */
+    public const PERIODS = ['day' => 24, 'week' => 24 * 7, 'month' => 24 * 30];
 
     /** @return array<string, mixed> */
     public function get(): array
@@ -34,14 +36,12 @@ class HomeStats
     {
         $now = Carbon::now('UTC');
         $week = $now->copy()->subDays(7);
-        $flights = Flight::query();
-        $flightsThisWeek = Flight::where('departed_at', '>=', $week);
-
-        $legs = PassengerFlightHistory::count();
-        $legsThisWeek = PassengerFlightHistory::where('landed_at', '>=', $week)->count();
         $completed = Passenger::where('status', 'completed')->count();
         $stranded = Passenger::where('status', 'stranded')->count();
-        $weekFlightCount = (clone $flightsThisWeek)->count();
+
+        // Each card's figure over all time and each period
+        $figures = fn (callable $count) => ['total' => $count(null)]
+            + array_map(fn (int $hours) => $count($now->copy()->subHours($hours)), self::PERIODS);
 
         return [
             'generated_at' => $now,
@@ -52,39 +52,16 @@ class HomeStats
                 'on_board' => Passenger::where('status', 'boarded')->count(),
                 'pilots' => FlightSession::where('relevant', true)->distinct()->count('cid'),
             ],
-            'flights' => [
-                'total' => (clone $flights)->count(),
-                'week' => $weekFlightCount,
-                'route' => $this->busiestRoute($week),
-                'aircraft' => (clone $flightsThisWeek)->whereNotNull('aircraft_icao')->where('aircraft_icao', '!=', '')
-                    ->selectRaw('aircraft_icao, count(*) as n')->groupBy('aircraft_icao')->orderByDesc('n')->first()?->aircraft_icao,
-            ],
-            'passengers' => [
-                'total' => Passenger::count(),
+            'flights' => $figures(fn (?Carbon $since) => Flight::when($since, fn ($q) => $q->where('departed_at', '>=', $since))->count()),
+            'passengers' => $figures(fn (?Carbon $since) => Passenger::when($since, fn ($q) => $q->where('generated_at', '>=', $since))->count()) + [
                 'completed' => $completed,
                 // Of the trips that are over: how many got there
                 'success' => $completed + $stranded > 0 ? (int) round($completed / ($completed + $stranded) * 100) : null,
-                'legs' => $legs,
-                'legs_week' => $legsThisWeek,
             ],
-            'pilots' => [
-                'total' => (clone $flights)->distinct()->count('cid'),
-                'week' => (clone $flightsThisWeek)->distinct()->count('cid'),
-                // Passengers on board an average flight this week
-                'per_flight' => $weekFlightCount > 0 ? round($legsThisWeek / $weekFlightCount, 1) : null,
-            ],
+            'pilots' => $figures(fn (?Carbon $since) => Flight::when($since, fn ($q) => $q->where('departed_at', '>=', $since))->distinct()->count('cid')),
             'days' => $this->days($now),
             'airports' => $this->busiestAirports($week),
         ];
-    }
-
-    /** @return array{dep: string, arr: string, flights: int}|null */
-    private function busiestRoute(Carbon $since): ?array
-    {
-        $row = Flight::where('departed_at', '>=', $since)
-            ->selectRaw('dep, arr, count(*) as n')->groupBy('dep', 'arr')->orderByDesc('n')->first();
-
-        return $row ? ['dep' => $row->dep, 'arr' => $row->arr, 'flights' => (int) $row->n] : null;
     }
 
     /**

@@ -20,11 +20,11 @@ class HomePageTest extends TestCase
         Airport::create(['icao' => 'YSSY', 'name' => 'Sydney Kingsford Smith', 'lat' => -33.946, 'lon' => 151.177, 'is_vatpac' => true]);
         Airport::create(['icao' => 'YMML', 'name' => 'Melbourne', 'lat' => -37.669, 'lon' => 144.841, 'is_vatpac' => true]);
 
-        // Three flights by two pilots this week, one by a third a month ago
-        foreach ([[1001, 'YSSY', 'YMML', 1], [1001, 'YMML', 'YSSY', 2], [1002, 'YSSY', 'YMML', 3], [1003, 'YSSY', 'YMML', 30]] as $i => [$cid, $dep, $arr, $days]) {
+        // One flight today, two more this week (two pilots in all), one by a third pilot over a month ago
+        foreach ([[1001, 'YSSY', 'YMML', 5], [1001, 'YMML', 'YSSY', 48], [1002, 'YSSY', 'YMML', 72], [1003, 'YSSY', 'YMML', 24 * 40]] as $i => [$cid, $dep, $arr, $hours]) {
             $flight = Flight::create([
                 'cid' => $cid, 'callsign' => "QFA{$i}", 'dep' => $dep, 'arr' => $arr, 'aircraft_icao' => 'B738',
-                'logon_time' => now()->subDays($days), 'departed_at' => now()->subDays($days), 'landed_at' => now()->subDays($days)->addHour(),
+                'logon_time' => now()->subHours($hours), 'departed_at' => now()->subHours($hours), 'landed_at' => now()->subHours($hours)->addHour(),
             ]);
         }
 
@@ -46,17 +46,16 @@ class HomePageTest extends TestCase
             ->assertSeeText('Passengers waiting')
             ->assertSeeText('50% of finished trips got there')
             ->assertSeeText('flights recorded in VATPAC')
-            ->assertSee('YSSY &rarr; YMML', false)
+            ->assertSeeText('Last 24 hours')
+            ->assertSeeText('Last 30 days')
             ->assertSeeText('pilots have flown with OzPax')
             ->assertSeeText('Sydney Kingsford Smith')
             ->assertSeeText('Busiest airports this week');
 
-        $stats = Cache::get('home.stats');
-        $this->assertSame(4, $stats['flights']['total']);
-        $this->assertSame(3, $stats['flights']['week']);
-        $this->assertSame(['dep' => 'YSSY', 'arr' => 'YMML', 'flights' => 2], $stats['flights']['route']);
-        $this->assertSame(3, $stats['pilots']['total']);
-        $this->assertSame(2, $stats['pilots']['week']);
+        $stats = Cache::get('home.stats.v2');
+        $this->assertSame(['total' => 4, 'day' => 1, 'week' => 3, 'month' => 3], $stats['flights']);
+        $this->assertSame(['total' => 3, 'day' => 1, 'week' => 2, 'month' => 2], $stats['pilots']);
+        $this->assertSame(['total' => 4, 'day' => 4, 'week' => 4, 'month' => 4], array_intersect_key($stats['passengers'], ['total' => 0, 'day' => 0, 'week' => 0, 'month' => 0]));
         $this->assertSame(2, $stats['live']['waiting']);
         $this->assertEqualsCanonicalizing(['YSSY', 'YMML'], array_column($stats['airports'], 'icao')); // 3 movements each
         $this->assertSame(3, array_sum(array_column($stats['days'], 'flights')));

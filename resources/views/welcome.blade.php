@@ -267,11 +267,7 @@
                         </div>
                         <div class="big">{{ $n($flights['total']) }}</div>
                         <div class="big-label">flights recorded in VATPAC</div>
-                        <dl class="rows">
-                            <div><dt>Last 7 days</dt><dd>{{ $n($flights['week']) }}</dd></div>
-                            <div><dt>Busiest route this week</dt><dd>@if ($flights['route'])<span class="mono">{{ $flights['route']['dep'] }} &rarr; {{ $flights['route']['arr'] }}</span> &middot; {{ $n($flights['route']['flights']) }}@else &mdash; @endif</dd></div>
-                            <div><dt>Most flown type this week</dt><dd>@if ($flights['aircraft'])<span class="mono">{{ $flights['aircraft'] }}</span>@else &mdash; @endif</dd></div>
-                        </dl>
+                        @include('partials.home-periods', ['figures' => $flights])
                     </article>
 
                     <article class="card stat">
@@ -281,11 +277,7 @@
                         </div>
                         <div class="big">{{ $n($pax['total']) }}</div>
                         <div class="big-label">passengers given a journey</div>
-                        <dl class="rows">
-                            <div><dt>Reached their destination</dt><dd>{{ $n($pax['completed']) }}</dd></div>
-                            <div><dt>Flights taken by passengers</dt><dd>{{ $n($pax['legs']) }}</dd></div>
-                            <div><dt>Flights taken this week</dt><dd>{{ $n($pax['legs_week']) }}</dd></div>
-                        </dl>
+                        @include('partials.home-periods', ['figures' => $pax])
                     </article>
 
                     <article class="card stat">
@@ -295,11 +287,7 @@
                         </div>
                         <div class="big">{{ $n($pilots['total']) }}</div>
                         <div class="big-label">pilots have flown with OzPax</div>
-                        <dl class="rows">
-                            <div><dt>Flew in the last 7 days</dt><dd>{{ $n($pilots['week']) }}</dd></div>
-                            <div><dt>Flying now</dt><dd>{{ $n($live['pilots']) }}</dd></div>
-                            <div><dt>Passengers per flight this week</dt><dd>{{ $pilots['per_flight'] ?? '—' }}</dd></div>
-                        </dl>
+                        @include('partials.home-periods', ['figures' => $pilots])
                     </article>
                 </div>
             </section>

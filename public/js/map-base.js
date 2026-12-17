@@ -316,3 +316,71 @@ export function addAirportsLayer(map, { onClick, radiusStops, radiusExpression, 
     map.on('mouseenter', interactiveLayers, () => (map.getCanvas().style.cursor = 'pointer'));
     map.on('mouseleave', interactiveLayers, () => (map.getCanvas().style.cursor = ''));
 }
+
+/**
+ * A view's handle on the shared map. Everything the view adds through it (layers, sources, images, handlers) is
+ * recorded, and dispose() takes it all off again. Once disposed, the handle does nothing, so a view's late replies
+ * can't touch the next view's map.
+ */
+export function scopedMap(map) {
+    const layers = [];
+    const sources = [];
+    const images = [];
+    const handlers = [];
+    let disposed = false;
+
+    const tracked = {
+        on: (...args) => {
+            map.on(...args);
+            handlers.push(args);
+        },
+        once: (...args) => {
+            map.once(...args);
+            handlers.push(args);
+        },
+        addLayer: (layer, beforeId) => {
+            map.addLayer(layer, beforeId);
+            layers.push(layer.id);
+        },
+        addSource: (id, source) => {
+            map.addSource(id, source);
+            sources.push(id);
+        },
+        addImage: (id, ...args) => {
+            map.addImage(id, ...args);
+            images.push(id);
+        },
+    };
+
+    const proxy = new Proxy(map, {
+        get(target, prop) {
+            if (prop === 'unscoped') return target;
+
+            const value = target[prop];
+
+            if (disposed) return typeof value === 'function' ? () => undefined : undefined;
+
+            if (prop in tracked) {
+                return (...args) => {
+                    tracked[prop](...args);
+
+                    return proxy;
+                };
+            }
+
+            return typeof value === 'function' ? value.bind(target) : value;
+        },
+    });
+
+    return {
+        map: proxy,
+        dispose() {
+            disposed = true;
+
+            for (const args of handlers) map.off(...args);
+            for (const id of layers.reverse()) if (map.getLayer(id)) map.removeLayer(id);
+            for (const id of sources) if (map.getSource(id)) map.removeSource(id);
+            for (const id of images) if (map.hasImage(id)) map.removeImage(id);
+        },
+    };
+}

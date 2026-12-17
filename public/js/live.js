@@ -1,5 +1,5 @@
 import {
-    createMap, emptyCollection, addAirportsLayer, addFirBoundariesLayer, fetchJson,
+    emptyCollection, addAirportsLayer, fetchJson,
     DEPARTURE_COLOR, ARRIVAL_COLOR, legendDot, popupSection, popupTitle, greatCircleArc,
     TIER_COLOR_HEX, TIER_COLORS, TIER_RADIUS_EXPRESSION, attachLatProperty,
 } from './map-base.js';
@@ -20,7 +20,8 @@ const LAYERS_OPEN_KEY = 'ozpax-live-layers-open';
 const GLIDE_TICK_MS = 250;
 const GLIDE_MAX_SECONDS = 45;
 
-const map = createMap('map');
+let map;
+let ctx;
 
 let flightsData = emptyCollection(); // airborne only - what's actually drawn as map icons
 let groundFlights = []; // on-the-ground sessions, surfaced only via airport popups
@@ -1061,12 +1062,12 @@ async function loadItineraryStats() {
 }
 
 // <details> doesn't bubble its toggle, hence the capture
-document.getElementById('stats')?.addEventListener('toggle', (e) => {
+function onStatsToggle(e) {
     if (!e.target.matches?.('details.more-stats')) return;
     if (moreStatsOpen === e.target.open) return; // a re-render, not the user
     moreStatsOpen = e.target.open;
     if (moreStatsOpen) loadItineraryStats();
-}, true);
+}
 
 function renderStats() {
     const stats = document.getElementById('stats-body');
@@ -1122,12 +1123,12 @@ function flyToAirport(icao) {
     selectAirport(icao);
 }
 
-document.getElementById('stats')?.addEventListener('click', (e) => {
+function onStatsClick(e) {
     const link = e.target.closest('a.icao');
     if (!link) return;
     e.preventDefault();
     flyToAirport(link.dataset.icao);
-});
+}
 
 // "Most travelled", sorted by the server (MapController::liveMostTravelled).
 let mostTravelled = [];
@@ -1186,7 +1187,7 @@ function initTravelledPanelToggle() {
         } catch {
             // Fine to just not persist it.
         }
-    });
+    }, { signal: ctx.signal });
 }
 
 // --- What's shown on the map, chosen by the viewer ---
@@ -1362,10 +1363,20 @@ function renderLayersSection() {
 
 }
 
-map.on('load', async () => {
+export async function mount(context) {
+    ctx = context;
+    map = ctx.map;
+    selection = null;
+    moreStatsOpen = false;
+    manifestTableState = null;
+
+    const stats = document.getElementById('stats');
+    stats.innerHTML = '<div id="stats-body"></div><div id="layers-section"></div>';
+    stats.addEventListener('toggle', onStatsToggle, { capture: true, signal: ctx.signal });
+    stats.addEventListener('click', onStatsClick, { signal: ctx.signal });
+
     initTravelledPanelToggle();
     initLayersSection();
-    addFirBoundariesLayer(map);
 
     addAirportsLayer(map, {
         onClick: (feature) => selectAirport(feature.properties.icao),
@@ -1633,6 +1644,7 @@ map.on('load', async () => {
             fetchJson(LIVE_PASSENGERS_URL),
             fetchJson(LIVE_MOST_TRAVELLED_URL),
         ]);
+        if (!ctx.alive()) return;
 
         groundFlights = flights.features.filter((f) => f.properties.status === 'on_ground');
         polledFlights = flights.features.filter((f) => f.properties.status !== 'on_ground');
@@ -1657,6 +1669,6 @@ map.on('load', async () => {
     refresh().then(() => {
         if (linked) selectPassenger(linked[1]);
     });
-    setInterval(refresh, POLL_MS);
-    setInterval(glide, GLIDE_TICK_MS);
-});
+    ctx.every(refresh, POLL_MS);
+    ctx.every(glide, GLIDE_TICK_MS);
+}

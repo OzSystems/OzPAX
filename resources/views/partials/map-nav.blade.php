@@ -6,7 +6,7 @@
     </a>
     <div class="links glass">
         @foreach (['live' => 'Live', 'past-flights' => 'All history', 'recent' => 'Last 8 weeks', 'heatmap' => 'Heatmap'] as $name => $label)
-            <a href="{{ route($name) }}" @if (request()->routeIs($name)) class="active" aria-current="page" @endif>
+            <a href="{{ route($name) }}" data-view="{{ $name }}" @if (request()->routeIs($name)) class="active" aria-current="page" @endif>
                 @if ($name === 'live')<span class="live-dot" aria-hidden="true"></span>@endif{{ $label }}
             </a>
         @endforeach

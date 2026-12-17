@@ -22,27 +22,25 @@ class MapController extends Controller
     /** How far back the live map's "More stats" counts generated itineraries. */
     private const ITINERARY_STATS_HOURS = 24;
 
+    // The four maps are one page on one Mapbox map; each URL just opens it on that view.
     public function live()
     {
-        return view('live');
+        return view('maps', ['view' => 'live', 'title' => 'Live Map']);
     }
 
     public function pastFlights()
     {
-        return view('past-flights');
+        return view('maps', ['view' => 'past-flights', 'title' => 'All History']);
     }
 
-    /**
-     * The history map for the trailing 8 weeks, with tier-styled airports.
-     */
     public function recent()
     {
-        return view('recent');
+        return view('maps', ['view' => 'recent', 'title' => 'Last 8 Weeks']);
     }
 
     public function heatmap()
     {
-        return view('heatmap');
+        return view('maps', ['view' => 'heatmap', 'title' => 'Heatmap']);
     }
 
     /**
