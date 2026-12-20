@@ -4,7 +4,9 @@ use App\Http\Controllers\AdminController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\ConsoleController;
 use App\Http\Controllers\ConsoleToolsController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\MapController;
+use App\Http\Controllers\PlanFlightController;
 use App\Http\Controllers\StatsController;
 use App\Http\Middleware\CountPageVisit;
 use App\Jobs\GeneratePassengerItineraries;
@@ -14,6 +16,7 @@ use App\Models\FlightSession;
 use App\Models\Passenger;
 use App\Services\HomeStats;
 use App\Support\Access;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 // The homepage, with the figures for flights, passengers and pilots (HomeStats)
@@ -42,8 +45,13 @@ Route::get('/flights/recent/routes', [MapController::class, 'recentRoutes'])->na
 
 Route::get('/flights/heatmap', [MapController::class, 'heatmap'])->middleware(CountPageVisit::class.':heatmap')->name('heatmap');
 
-// The signed-in pilot's own flights and passengers. Nobody else's: read for their CID only (StatsController).
-Route::get('/my-stats', [StatsController::class, 'index'])->middleware(['auth', 'throttle:30,1,my-stats', CountPageVisit::class.':my-stats'])->name('my-stats');
+// The signed-in pilot's dashboard: their own flights and passengers, read for their CID only, and flights to plan
+Route::middleware('auth')->prefix('dashboard')->group(function () {
+    Route::get('/', [DashboardController::class, 'index'])->middleware(['throttle:30,1,dashboard', CountPageVisit::class.':dashboard'])->name('dashboard');
+    Route::get('/stats', [StatsController::class, 'index'])->middleware(['throttle:30,1,my-stats', CountPageVisit::class.':my-stats'])->name('my-stats');
+    Route::get('/plan-flight', [PlanFlightController::class, 'index'])->middleware(['throttle:20,1,plan-flight', CountPageVisit::class.':plan-flight'])->name('plan-flight');
+});
+Route::get('/my-stats', fn (Request $request) => redirect('/dashboard/stats'.($request->getQueryString() ? '?'.$request->getQueryString() : ''), 301));
 
 // Everything below needs an OzPAX attribute from OzSystems (App\Support\Access), held through a role; a Lead Developer
 // holds them all. Guests are sent to log in; anyone signed in without it is refused.

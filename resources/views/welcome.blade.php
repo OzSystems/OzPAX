@@ -225,7 +225,7 @@
                 <div class="cta">
                     <a class="btn primary" href="{{ route('live') }}">Open the live map &rarr;</a>
                     @auth
-                        <a class="btn" href="{{ route('my-stats') }}">My stats</a>
+                        <a class="btn" href="{{ route('dashboard') }}">My dashboard</a>
                     @else
                         <a class="btn" href="{{ route('auth.sso.login') }}">Log in to see your stats</a>
                     @endauth

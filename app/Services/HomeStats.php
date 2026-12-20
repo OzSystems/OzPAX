@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Cache;
  */
 class HomeStats
 {
-    private const CACHE_KEY = 'home.stats.v2';
+    public const CACHE_KEY = 'home.stats.v2';
 
     private const CACHE_SECONDS = 300;
 

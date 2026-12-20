@@ -44,7 +44,7 @@ class PageVisitsTest extends TestCase
     public function test_crawlers_and_redirects_are_not_counted(): void
     {
         $this->withHeader('User-Agent', 'Mozilla/5.0 (compatible; Googlebot/2.1)')->get('/flights/live')->assertOk();
-        $this->get('/my-stats')->assertRedirect();
+        $this->get('/dashboard/stats')->assertRedirect();
 
         $this->assertSame(0, (int) DB::table('page_visits')->sum('visits'));
     }

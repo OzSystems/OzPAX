@@ -230,10 +230,10 @@ class PassengerBoardingEngine
      * @param  Collection<string, Airport>  $airports
      * @return array<int, array{session_id: int, callsign: string, arr: string, this: bool, flights: int, tier: ?int, connect: ?string}>
      */
-    private function assessConnections(array $candidates, string $current, $airports): array
+    private function assessConnections(array $candidates, string $current, $airports, ?array $international = null): array
     {
         $edges = $this->trafficGraph->edgeWeights()[$current] ?? [];
-        $international = InternationalDestination::pluck('icao')->flip()->all();
+        $international ??= InternationalDestination::pluck('icao')->flip()->all();
         $minConnectionFlights = config('passengers.min_connection_flights');
 
         foreach ($candidates as &$candidate) {
@@ -248,6 +248,48 @@ class PassengerBoardingEngine
         }
 
         return $candidates;
+    }
+
+    /**
+     * Who would board one flight $dep -> $arr if it were the only one boarding at $dep now, by the same rules as
+     * a real boarding lock - for the flight planner. Seats are not applied.
+     *
+     * @param  iterable<array{dest: string, legs: int, count: int}>  $groups  waiting passengers at $dep
+     * @param  Collection<string, Airport>  $airports  $dep, $arr and every group's destination
+     * @param  array<string, mixed>  $international  InternationalDestination icaos as keys
+     * @return array{direct: int, connecting: int, vias: array<string, int>}
+     */
+    public function wouldBoard(string $dep, string $arr, iterable $groups, $airports, array $international): array
+    {
+        $result = ['direct' => 0, 'connecting' => 0, 'vias' => []];
+
+        if ($arr === $dep) {
+            return $result;
+        }
+
+        $candidates = $this->assessConnections([['session_id' => 0, 'callsign' => '', 'arr' => $arr, 'this' => true]], $dep, $airports, $international);
+        $connectable = $candidates[0]['connect'] === null;
+
+        foreach ($groups as $group) {
+            if ($group['dest'] === $arr) {
+                $result['direct'] += $group['count'];
+
+                continue;
+            }
+
+            if (! $connectable) {
+                continue;
+            }
+
+            if ($this->decideGroup($dep, $group['dest'], (int) $group['legs'], $candidates, $airports, 0)['outcome'] === 'this') {
+                $result['connecting'] += $group['count'];
+                $result['vias'][$group['dest']] = ($result['vias'][$group['dest']] ?? 0) + $group['count'];
+            }
+        }
+
+        arsort($result['vias']);
+
+        return $result;
     }
 
     /**

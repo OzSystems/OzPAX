@@ -997,3 +997,8 @@ body:not([data-view="live"]) #passenger-panel {
     font-size: 11px;
     color: var(--faint);
 }
+
+/* The account menu (partials/account-links) on the map pages' frosted bar */
+#map-nav .account-menu > summary { padding: 8px 14px; color: var(--muted); }
+#map-nav .account-menu > summary:hover, #map-nav .account-menu[open] > summary { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
+#map-nav .account .account-menu-list a { padding: 8px 12px; border-radius: 8px; color: #C7CEDD; }

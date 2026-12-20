@@ -71,12 +71,12 @@ class StatsTest extends TestCase
 
     public function test_guests_are_sent_to_log_in(): void
     {
-        $this->get('/my-stats')->assertRedirect('/auth/sso/login');
+        $this->get('/dashboard/stats')->assertRedirect('/auth/sso/login');
     }
 
     public function test_a_pilot_with_no_flights_is_told_how_to_get_some(): void
     {
-        $this->actingAs($this->user())->get('/my-stats')
+        $this->actingAs($this->user())->get('/dashboard/stats')
             ->assertOk()->assertSee('No flights tracked all time yet')->assertSee('CID '.self::ME);
     }
 
@@ -93,7 +93,7 @@ class StatsTest extends TestCase
         // Someone else's flight, with a passenger, must not count
         $this->flight(self::SOMEONE_ELSE, 'VOZ800', 'YSSY', 'YMML', '2026-11-04 09:00', [$this->passenger('YMML'), $this->passenger('YMML'), $this->passenger('YMML'), $this->passenger('YMML'), $this->passenger('YMML')]);
 
-        $response = $this->actingAs($this->user())->get('/my-stats')->assertOk();
+        $response = $this->actingAs($this->user())->get('/dashboard/stats')->assertOk();
         $stats = $response->viewData('summary');
 
         $this->assertSame(3, $stats['flights']);
@@ -122,7 +122,7 @@ class StatsTest extends TestCase
         $this->flight(self::ME, 'QFA401', 'YSSY', 'YMML', '2026-11-02 09:00', [$this->passenger('YMML')]);
         $this->flight(self::ME, 'QFA9', 'YBBN', 'YSSY', '2025-06-01 08:00');
 
-        $response = $this->actingAs($this->user())->get('/my-stats?year=2025')->assertOk();
+        $response = $this->actingAs($this->user())->get('/dashboard/stats?year=2025')->assertOk();
 
         $this->assertSame(2025, $response->viewData('year'));
         $this->assertSame([2026, 2025], $response->viewData('years'));
@@ -131,7 +131,7 @@ class StatsTest extends TestCase
         $response->assertSee('QFA9')->assertDontSee('QFA401');
 
         // A year with nothing in it is all time
-        $this->assertNull($this->actingAs($this->user())->get('/my-stats?year=1999')->viewData('year'));
+        $this->assertNull($this->actingAs($this->user())->get('/dashboard/stats?year=1999')->viewData('year'));
     }
 
     public function test_a_flight_in_progress_shows_who_is_on_board(): void
@@ -142,7 +142,7 @@ class StatsTest extends TestCase
         ]);
         $this->passenger('YMML')->update(['status' => 'boarded', 'boarded_flight_session_id' => $session->id]);
 
-        $this->actingAs($this->user())->get('/my-stats')
+        $this->actingAs($this->user())->get('/dashboard/stats')
             ->assertOk()->assertSee('QFA1')->assertSee('1 PAX on board')->assertSee('36,000 ft');
     }
 }

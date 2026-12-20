@@ -23,7 +23,9 @@ class CountPageVisit
         'history' => 'All history map',
         'recent' => 'Last 8 weeks map',
         'heatmap' => 'Heatmap',
+        'dashboard' => 'Dashboard',
         'my-stats' => 'My stats',
+        'plan-flight' => 'Plan a flight',
     ];
 
     private const COOKIE_MINUTES = 60;

@@ -75,7 +75,7 @@ class AdminToolsTest extends TestCase
             ->assertSee(route('admin.airports.reclassify'))
             ->assertSee(route('admin.passengers.purge'));
 
-        $this->actingAs($this->lead())->get('/my-stats')->assertOk()->assertDontSee('Admin tools');
+        $this->actingAs($this->lead())->get('/dashboard/stats')->assertOk()->assertDontSee('Admin tools');
     }
 
     public function test_a_suspended_lead_developer_is_refused(): void

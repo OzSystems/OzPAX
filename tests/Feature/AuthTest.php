@@ -49,24 +49,25 @@ class AuthTest extends TestCase
         $this->get('/auth/sso/login')->assertRedirect('/')->assertSessionHas('error');
     }
 
-    public function test_a_pilot_signs_in_through_ozsystems_and_reaches_their_stats(): void
+    public function test_a_pilot_signs_in_through_ozsystems_and_reaches_their_dashboard(): void
     {
         $this->connect();
         $this->fakeOzSystems();
 
         // Sent to sign in, and on to OzSystems with PKCE
-        $this->get('/my-stats')->assertRedirect('/auth/sso/login');
+        $this->get('/dashboard')->assertRedirect('/auth/sso/login');
         $authorize = $this->get('/auth/sso/login')->headers->get('Location');
         $this->assertStringStartsWith('https://ozsystems.example.test/oauth/authorize?', $authorize);
         parse_str(parse_url($authorize, PHP_URL_QUERY), $query);
         $this->assertSame('S256', $query['code_challenge_method']);
         $this->assertSame('http://localhost/auth/ozsystems/callback', $query['redirect_uri']);
 
-        // Back from OzSystems: to their stats, signed in
+        // Back from OzSystems: to their dashboard, signed in
         $this->get('/auth/ozsystems/callback?'.http_build_query(['code' => 'the-code', 'state' => $query['state']]))
-            ->assertRedirect('/my-stats');
+            ->assertRedirect('/dashboard');
         $this->assertAuthenticated();
-        $this->get('/my-stats')->assertOk()->assertSee("G'day, Test", false)->assertSee('Log out');
+        $this->get('/dashboard')->assertOk()->assertSee("G'day, Test", false)->assertSee('Log out')->assertSee('My stats')->assertSee('Plan a flight');
+        $this->get('/my-stats?year=2025')->assertRedirect('/dashboard/stats?year=2025');
 
         Http::assertSent(fn (Request $request) => $request->url() === 'https://ozsystems.example.test/oauth/token'
             && ($request->data()['grant_type'] ?? null) === 'authorization_code'
