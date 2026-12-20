@@ -52,8 +52,9 @@ class CalculateAirportTiers implements ShouldQueue
             ->groupBy('arr')
             ->pluck('cnt', 'arr');
 
-        // The reserved Tier 1 airports, even with no movements.
-        $icaos = $depCounts->keys()->merge($arrCounts->keys())->merge(self::TIER_1_ICAOS)->unique();
+        // The reserved Tier 1 airports, even with no movements. As strings: a code filed as digits (1630) comes back
+        // from the array keys as a number, and MySQL comparing icao to a number refuses the update below.
+        $icaos = $depCounts->keys()->merge($arrCounts->keys())->merge(self::TIER_1_ICAOS)->map(fn ($icao) => (string) $icao)->unique()->values();
 
         $now = Carbon::now();
         $tierCounts = array_fill(1, 5, 0);

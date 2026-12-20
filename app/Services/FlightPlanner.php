@@ -58,7 +58,7 @@ class FlightPlanner
             }
         }
 
-        $airports = Airport::whereIn('icao', array_keys($icaos))->get(['icao', 'name', 'lat', 'lon', 'tier'])->keyBy('icao');
+        $airports = Airport::whereIn('icao', array_map('strval', array_keys($icaos)))->get(['icao', 'name', 'lat', 'lon', 'tier'])->keyBy('icao');
 
         $routes = [];
 

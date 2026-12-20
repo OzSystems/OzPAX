@@ -73,6 +73,28 @@ class ActivityLogTest extends TestCase
         $this->assertSame(['AirlabsClient'], $listed('source=AirlabsClient'));
     }
 
+    public function test_a_code_filed_as_digits_is_still_compared_as_text(): void
+    {
+        Airport::create(['icao' => 'YSSY', 'name' => 'Sydney', 'lat' => -33.9, 'lon' => 151.1, 'is_vatpac' => true, 'tier' => 1]);
+        Airport::create(['icao' => 'YMAY', 'name' => 'Albury', 'lat' => -36.0, 'lon' => 146.9, 'is_vatpac' => true, 'tier' => 4, 'movements_8w' => 30]);
+        // A pilot filed 1630 as their departure: PHP makes that array key a number
+        DB::table('flights')->insert(['cid' => 1, 'callsign' => 'X', 'dep' => '1630', 'arr' => 'YSSY', 'logon_time' => now()->subDay(), 'departed_at' => now()->subDay(), 'landed_at' => now()->subDay(), 'created_at' => now(), 'updated_at' => now()]);
+
+        $bindings = [];
+        DB::listen(function ($query) use (&$bindings) {
+            if (str_contains($query->sql, '`icao`') || str_contains($query->sql, '"icao"')) {
+                $bindings = [...$bindings, ...$query->bindings];
+            }
+        });
+
+        (new CalculateAirportTiers)->handle();
+
+        // MySQL refuses to update when icao is compared with a number, so every code must go as text
+        $this->assertContains('1630', $bindings);
+        $this->assertNotContains(1630, $bindings, '', false, true);
+        $this->assertSame(5, Airport::where('icao', 'YMAY')->value('tier'));
+    }
+
     public function test_old_lines_are_pruned(): void
     {
         ActivityLog::record('SyncAirports', 'old');

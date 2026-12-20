@@ -101,7 +101,7 @@ class HomeStats
 
         arsort($movements);
         $top = array_slice($movements, 0, 5, true);
-        $names = Airport::whereIn('icao', array_keys($top))->pluck('name', 'icao');
+        $names = Airport::whereIn('icao', array_map('strval', array_keys($top)))->pluck('name', 'icao');
 
         return collect($top)->map(fn (int $n, string $icao) => ['icao' => $icao, 'name' => (string) ($names[$icao] ?? $icao), 'movements' => $n])->values()->all();
     }

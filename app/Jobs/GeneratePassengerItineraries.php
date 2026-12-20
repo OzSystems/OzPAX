@@ -204,7 +204,7 @@ class GeneratePassengerItineraries implements ShouldQueue
             return [];
         }
 
-        $flownOut = PassengerFlightHistory::whereIn('dep', $stranded->keys())
+        $flownOut = PassengerFlightHistory::whereIn('dep', $stranded->keys()->map(fn ($icao) => (string) $icao))
             ->where('landed_at', '>=', $since)
             ->select('dep', DB::raw('count(*) as cnt'))
             ->groupBy('dep')

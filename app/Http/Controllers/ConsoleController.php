@@ -109,6 +109,10 @@ class ConsoleController extends Controller
     public function viability(ItineraryViability $viability): View
     {
         set_time_limit(120);
+        // Every trip under way, against the whole traffic graph and its route matrices
+        if (ini_get('memory_limit') !== '-1' && ini_parse_quantity(ini_get('memory_limit')) < 512 * 1024 * 1024) {
+            ini_set('memory_limit', '512M');
+        }
 
         return view('console.viability', ['report' => $viability->report()]);
     }

@@ -50,7 +50,7 @@ class TrafficGraphService
     /** @var array<string, true>|null */
     private ?array $hopEligibleIcaos = null;
 
-    /** @var array<string, array<string, mixed>> waysOn results, by stop, destination, flights left and where from */
+    /** @var array<string, array<string, mixed>> waysOn results, by stop, destination and flights left - before leaving out where from */
     private array $ways = [];
 
     /** @var array<string, array{0: float, 1: float}>|null Airport coordinates, for the closer-to-destination rule */
@@ -191,11 +191,28 @@ class TrafficGraphService
      */
     public function waysOn(string $stop, string $destination, int $flightsLeft, string $from): array
     {
-        return $this->ways["{$stop}|{$destination}|{$flightsLeft}|{$from}"] ??= $this->computeWaysOn($stop, $destination, $flightsLeft, $from);
+        // Kept without $from, so the cache doesn't grow with every airport a passenger could come from (the
+        // viability report asks for thousands of trips). Leaving $from out afterwards gives the same answer: each way
+        // on through a next stop is worked out from that stop, never from $from.
+        $ways = $this->ways["{$stop}|{$destination}|{$flightsLeft}"] ??= $this->computeWaysOn($stop, $destination, $flightsLeft);
+
+        if (! in_array($from, array_column($ways['stops'], 'icao'), true)) {
+            return $ways;
+        }
+
+        $stops = array_values(array_filter($ways['stops'], fn (array $next) => $next['icao'] !== $from));
+        $qualifies = $ways['direct'] >= (int) config('passengers.min_connection_flights') || $stops !== [];
+        $allFail = 1 - self::legChance($ways['direct']);
+
+        foreach ($stops as $next) {
+            $allFail *= 1 - $next['chance'];
+        }
+
+        return ['chance' => $qualifies ? 1 - $allFail : 0.0, 'qualifies' => $qualifies, 'direct' => $ways['direct'], 'stops' => $stops];
     }
 
     /** @return array{chance: float, qualifies: bool, direct: int, stops: array<int, array{icao: string, leg: int, last_leg: int, chance: float}>} */
-    private function computeWaysOn(string $stop, string $destination, int $flightsLeft, string $from): array
+    private function computeWaysOn(string $stop, string $destination, int $flightsLeft): array
     {
         $edges = $this->edgeWeights();
         $min = (int) config('passengers.min_connection_flights');
@@ -210,7 +227,7 @@ class TrafficGraphService
             foreach ($edges[$stop] ?? [] as $next => $leg) {
                 $next = (string) $next;
 
-                if ($next === $from || $next === $stop || $next === $destination || $leg < $min
+                if ($next === $stop || $next === $destination || $leg < $min
                     || ! isset($hopEligible[$next]) || $this->isFarther($next, $stop, $destination)) {
                     continue;
                 }

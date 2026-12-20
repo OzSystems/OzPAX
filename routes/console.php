@@ -36,7 +36,7 @@ Schedule::job(new ExpireStrandedPassengers)->hourlyAt('20');
 Schedule::job(new GeneratePassengerItineraries)->hourlyAt('21');
 
 // Passengers who never flew, weeks after they were stranded
-Schedule::job(new PurgeUnflownPassengers)->dailyAt('03:20');
+Schedule::job(new PurgeUnflownPassengers)->dailyAt('21:00');
 
 // The passenger decision console's records, kept config('passengers.decision_log_days') days
 Schedule::command('model:prune', ['--model' => [BoardingDecision::class, PassengerEvent::class, ActivityLog::class]])->dailyAt('03:30');

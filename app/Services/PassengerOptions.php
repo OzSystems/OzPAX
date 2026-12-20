@@ -59,7 +59,7 @@ class PassengerOptions
             }
         }
 
-        $stops = array_keys($stops);
+        $stops = array_map('strval', array_keys($stops));
 
         $sessions = FlightSession::whereIn('dep', array_unique([$current, ...$stops]))
             ->whereIn('status', ['on_ground', 'airborne'])
