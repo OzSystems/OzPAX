@@ -26,9 +26,9 @@ return [
 
     // Most passengers waiting at any one airport, by its tier.
     'tier_caps' => [
-        1 => 8000,
+        1 => 9000,
         2 => 2000,
-        3 => 1000,
+        3 => 1250,
         4 => 100,
         5 => 50,
     ],
@@ -112,6 +112,9 @@ return [
 
     // Days the decision console keeps its records.
     'decision_log_days' => 30,
+
+    // Days the console's activity page keeps what jobs and admin buttons reported.
+    'activity_log_days' => 90,
 
     'name_pool' => [
         // Names to keep in the shared pool, so two travellers rarely share one.

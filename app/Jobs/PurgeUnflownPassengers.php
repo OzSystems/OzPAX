@@ -2,12 +2,12 @@
 
 namespace App\Jobs;
 
+use App\Models\ActivityLog;
 use App\Models\Passenger;
 use App\Models\PassengerEvent;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Deletes passengers whose itinerary ended (stranded, or cleared by a Lead Developer) more than
@@ -60,6 +60,6 @@ class PurgeUnflownPassengers implements ShouldQueue
                 $this->purged += Passenger::whereIn('id', $ids)->delete();
             });
 
-        Log::info("PurgeUnflownPassengers: deleted {$this->purged} passengers who ended over ".self::days().' days ago without flying.');
+        ActivityLog::record('PurgeUnflownPassengers', "Deleted {$this->purged} passengers who ended over ".self::days().' days ago without flying.');
     }
 }

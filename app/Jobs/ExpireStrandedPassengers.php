@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Models\ActivityLog;
 use App\Models\Passenger;
 use App\Models\PassengerEvent;
 use App\Services\PassengerBoardingEngine;
@@ -10,7 +11,6 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Strands waiting passengers who haven't moved in expiry_days, or whose
@@ -38,7 +38,7 @@ class ExpireStrandedPassengers implements ShouldQueue
         $recovered = $boardingEngine->recoverOrphanedBoarded();
 
         if ($recovered > 0) {
-            Log::warning("ExpireStrandedPassengers: returned {$recovered} orphaned 'boarded' passengers (flight session gone) to their origin.");
+            ActivityLog::record('ExpireStrandedPassengers', "Returned {$recovered} orphaned 'boarded' passengers (flight session gone) to their origin.", [], 'warning');
         }
 
         $now = Carbon::now();
@@ -63,11 +63,11 @@ class ExpireStrandedPassengers implements ShouldQueue
             $isTimedOut ? $timedOut++ : $unreachable++;
         }
 
-        Log::info(sprintf(
-            'ExpireStrandedPassengers: stranded %d passengers (%d timed out, %d had an unreachable destination).',
+        ActivityLog::record('ExpireStrandedPassengers', sprintf(
+            'Stranded %d passengers (%d timed out, %d had an unreachable destination).',
             $timedOut + $unreachable,
             $timedOut,
             $unreachable
-        ));
+        ), ['timed_out' => $timedOut, 'unreachable' => $unreachable]);
     }
 }

@@ -2,12 +2,12 @@
 
 namespace App\Jobs;
 
+use App\Models\ActivityLog;
 use App\Models\Airport;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Sorts every airport into tiers 1-5 by movements over the trailing window.
@@ -57,10 +57,15 @@ class CalculateAirportTiers implements ShouldQueue
 
         $now = Carbon::now();
         $tierCounts = array_fill(1, 5, 0);
+        $changes = [];
 
         foreach (Airport::whereIn('icao', $icaos)->get() as $airport) {
             $movements = ($depCounts[$airport->icao] ?? 0) + ($arrCounts[$airport->icao] ?? 0);
             $tier = $this->tierFor($airport->icao, $movements);
+
+            if ($airport->tier !== $tier) {
+                $changes[] = ['icao' => $airport->icao, 'name' => $airport->name, 'from' => $airport->tier, 'to' => $tier, 'movements' => $movements];
+            }
 
             $airport->update([
                 'movements_8w' => $movements,
@@ -75,16 +80,29 @@ class CalculateAirportTiers implements ShouldQueue
         $stale = Airport::whereNotIn('icao', $icaos)
             ->where(fn ($q) => $q->where('movements_8w', '!=', 0)->orWhere('tier', '!=', 5));
         $staleCount = $stale->count();
+
+        foreach ((clone $stale)->where('tier', '!=', 5)->get(['icao', 'name', 'tier']) as $airport) {
+            $changes[] = ['icao' => $airport->icao, 'name' => $airport->name, 'from' => $airport->tier, 'to' => 5, 'movements' => 0];
+        }
+
         $stale->update(['movements_8w' => 0, 'tier' => 5, 'tier_calculated_at' => $now]);
         $tierCounts[5] += $staleCount;
 
-        Log::info(sprintf(
-            'CalculateAirportTiers: %d airports had movements in the trailing %d weeks, %d reset to tier 5 - tier counts %s.',
+        // Up to the busiest tiers first, then the busiest airports
+        usort($changes, fn (array $a, array $b) => [$a['to'], $b['movements']] <=> [$b['to'], $a['movements']]);
+        $up = count(array_filter($changes, fn (array $c) => $c['from'] !== null && $c['to'] < $c['from']));
+
+        ActivityLog::record('CalculateAirportTiers', sprintf(
+            '%d airports had movements in the trailing %d weeks, %d reset to tier 5 - tier counts %s. %s',
             $icaos->count(),
             self::WINDOW_WEEKS,
             $staleCount,
-            json_encode($tierCounts)
-        ));
+            json_encode($tierCounts),
+            $changes === [] ? 'No tier changes.' : count($changes).' tier change(s): '.$up.' up, '.(count($changes) - $up).' down or new.'
+        ), array_filter([
+            'tier_counts' => $tierCounts,
+            'tier_changes' => array_slice($changes, 0, 500),
+        ]));
     }
 
     private function tierFor(string $icao, int $movements): int

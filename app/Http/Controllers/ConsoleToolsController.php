@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\RecalculateFlightReroutes;
+use App\Models\ActivityLog;
 use App\Models\AircraftType;
 use App\Models\Airport;
 use App\Models\Flight;
@@ -17,7 +18,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 
 /**
@@ -78,7 +78,7 @@ class ConsoleToolsController extends Controller
         $report = $job->report;
 
         if ($apply) {
-            Log::info("Console: flight reroutes recalculated by {$request->user()?->cid} - {$report['flights_changed']} changed.");
+            ActivityLog::record('Admin', "Flight reroutes recalculated by {$request->user()?->cid} - {$report['flights_changed']} changed.");
         }
 
         return redirect()->route('console.changes')->with('success', sprintf(
@@ -175,7 +175,7 @@ class ConsoleToolsController extends Controller
         $result = InternationalAirports::addMissing();
         $added = count($result['added']);
 
-        Log::info("Console: {$added} international destinations added by {$request->user()?->cid}".($added ? ': '.implode(', ', $result['added']) : ''));
+        ActivityLog::record('Admin', "{$added} international destinations added by {$request->user()?->cid}".($added ? ': '.implode(', ', $result['added']) : ''));
 
         $message = $added === 0
             ? 'Every airport on the list is already an international destination.'

@@ -21,11 +21,15 @@ use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 class RecordVatsimFlights implements ShouldQueue
 {
     use Queueable;
+
+    /** When the VATSIM feed was last read - the console activity page's heartbeat for the scheduler and queue. */
+    public const LAST_RUN_KEY = 'record-vatsim-flights:last-run';
 
     public $timeout = 60;
 
@@ -58,6 +62,7 @@ class RecordVatsimFlights implements ShouldQueue
         AircraftEnginesDatabaseClient $aircraftDb
     ): void {
         $pilots = $vatsimClient->getPilots();
+        Cache::put(self::LAST_RUN_KEY, now()->toIso8601String(), 86400);
 
         $vatpacIcaos = Airport::where('is_vatpac', true)->pluck('icao')->flip();
         $airportRecords = Airport::all(['icao', 'lat', 'lon', 'altitude', 'altitude_checked_at'])

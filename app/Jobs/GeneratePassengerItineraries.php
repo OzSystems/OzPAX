@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Models\ActivityLog;
 use App\Models\Airport;
 use App\Models\InternationalDestination;
 use App\Models\Passenger;
@@ -15,7 +16,6 @@ use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Generates new passengers: an origin and destination only, never a route
@@ -58,7 +58,7 @@ class GeneratePassengerItineraries implements ShouldQueue
         $globalHeadroom = config('passengers.global_cap') - Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)->count();
 
         if ($globalHeadroom <= 0) {
-            Log::info('GeneratePassengerItineraries: global cap already reached, skipping this run.');
+            ActivityLog::record('GeneratePassengerItineraries', 'Global cap of '.number_format(config('passengers.global_cap')).' active passengers already reached, skipping this run.');
 
             return;
         }
@@ -71,7 +71,7 @@ class GeneratePassengerItineraries implements ShouldQueue
             ->filter(fn (Airport $a) => $a->is_vatpac && $a->movements_8w > 0 && ! isset($internationalIcaos[$a->icao]));
 
         if ($origins->isEmpty()) {
-            Log::info('GeneratePassengerItineraries: no eligible origins, nothing to generate.');
+            ActivityLog::record('GeneratePassengerItineraries', 'No eligible origins, nothing to generate.', [], 'warning');
 
             return;
         }
@@ -109,10 +109,7 @@ class GeneratePassengerItineraries implements ShouldQueue
         }
 
         if ($originWeights === []) {
-            Log::info(sprintf(
-                'GeneratePassengerItineraries: no origin had any usable destination (%d origins checked), nothing to generate.',
-                $unreachableOrigins
-            ));
+            ActivityLog::record('GeneratePassengerItineraries', "No origin had any usable destination ({$unreachableOrigins} origins checked), nothing to generate.", [], 'warning');
 
             return;
         }
@@ -165,14 +162,25 @@ class GeneratePassengerItineraries implements ShouldQueue
             $totalGenerated++;
         }
 
-        Log::info(sprintf(
-            'GeneratePassengerItineraries: generated %d passengers (tier breakdown %s, draws on full airports %s), %d origins had no usable destination, global active now %d.',
+        $active = Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)->count();
+
+        ActivityLog::record('GeneratePassengerItineraries', sprintf(
+            'Generated %d passengers (tier breakdown %s, draws on full airports %s), %d origins had no usable destination, global active now %d.',
             $totalGenerated,
             json_encode($generatedByTier),
             json_encode($fullByTier),
             $unreachableOrigins,
-            Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)->count()
-        ));
+            $active
+        ), [
+            'generated' => $totalGenerated,
+            'draws' => $target,
+            'by_tier' => $generatedByTier,
+            'full_by_tier' => $fullByTier,
+            'origins' => count($originWeights),
+            'origins_without_destination' => $unreachableOrigins,
+            'active' => $active,
+            'global_cap' => (int) config('passengers.global_cap'),
+        ]);
     }
 
     /**

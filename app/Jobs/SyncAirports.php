@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Models\ActivityLog;
 use App\Models\Airport;
 use GuzzleHttp\Client;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -58,8 +59,8 @@ class SyncAirports implements ShouldQueue
             );
         }
 
-        Log::info(sprintf(
-            'SyncAirports: resolved %d VATPAC FIR boundary codes, parsed %d unique airports, %d flagged is_vatpac.',
+        ActivityLog::record('SyncAirports', sprintf(
+            'Resolved %d VATPAC FIR boundary codes, parsed %d unique airports, %d flagged is_vatpac.',
             count($vatpacFirs),
             count($airports),
             Airport::where('is_vatpac', true)->count()

@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\ActivityLog;
 use GuzzleHttp\Client;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Certified maximum seats per ICAO type, from The-CFR-Project's
@@ -47,12 +47,12 @@ class AircraftEnginesDatabaseClient
                 file_put_contents($path, (string) (new Client)->get(self::CSV_URL)->getBody());
             } catch (\Throwable $e) {
                 if (! is_file($path)) {
-                    Log::error('AircraftEnginesDatabaseClient: fetch failed and no cached copy exists - '.$e->getMessage());
+                    ActivityLog::record('AircraftEnginesDatabaseClient', 'Fetch failed and no cached copy exists - '.$e->getMessage(), [], 'error');
 
                     return '';
                 }
 
-                Log::warning('AircraftEnginesDatabaseClient: refresh failed, serving stale cached copy - '.$e->getMessage());
+                ActivityLog::record('AircraftEnginesDatabaseClient', 'Refresh failed, serving stale cached copy - '.$e->getMessage(), [], 'warning');
             }
         }
 
@@ -75,7 +75,7 @@ class AircraftEnginesDatabaseClient
         $seatsCol = array_search('max_seats', $header, true);
 
         if ($typeCol === false || $seatsCol === false) {
-            Log::error('AircraftEnginesDatabaseClient: expected columns not found in CSV header');
+            ActivityLog::record('AircraftEnginesDatabaseClient', 'Expected columns not found in CSV header', [], 'error');
 
             return [];
         }

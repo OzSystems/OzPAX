@@ -1,0 +1,162 @@
+@extends('console.layout')
+
+@section('title', 'Activity')
+@section('crumbs', 'Activity')
+@section('heading', 'Activity')
+@section('lede', 'What the scheduled jobs, admin buttons and outside services reported, newest first - the same lines as the log file. Kept '.config('passengers.activity_log_days').' days. Times are UTC.')
+
+@php
+    $label = fn (string $key) => ucfirst(str_replace('_', ' ', $key));
+    $levelPill = ['info' => 'quiet', 'warning' => 'warn', 'error' => 'bad'];
+    $tiered = fn (array $byTier) => collect($byTier)->map(fn ($n, $tier) => 'T'.$tier.' '.number_format($n))->implode(' · ');
+@endphp
+
+@section('content')
+    <h2>Scheduled jobs</h2>
+    <div class="table-scroll">
+        <table>
+            <thead>
+                <tr><th>Job</th><th>Runs</th><th>Last run</th><th>Last said</th></tr>
+            </thead>
+            <tbody>
+                @foreach ($health as $source => $job)
+                    <tr>
+                        <td><strong>{{ $job['label'] }}</strong><br><span class="muted mono">{{ $source }}</span></td>
+                        <td>{{ $job['every'] }}</td>
+                        <td>
+                            @if ($job['last'])
+                                <span class="pill {{ $job['late'] ? 'bad' : 'good' }}">{{ $job['late'] ? 'Late' : 'On time' }}</span>
+                                <span title="{{ $job['last']->format('j M Y H:i:s') }}Z">{{ $job['last']->diffForHumans() }}</span>
+                            @else
+                                <span class="pill bad">Not seen</span>
+                            @endif
+                        </td>
+                        <td>
+                            @if ($job['message'])
+                                @if ($job['level'] !== 'info')<span class="pill {{ $levelPill[$job['level']] ?? 'quiet' }}">{{ $job['level'] }}</span>@endif
+                                {{ \Illuminate\Support\Str::limit($job['message'], 140) }}
+                            @else
+                                <span class="muted">—</span>
+                            @endif
+                        </td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+    <p class="muted">
+        Late means the job hasn't reported in well over its interval: the scheduler or the queue worker may have stopped.
+        @if ($queue)
+            {{ number_format($queue['pending']) }} job(s) waiting for the queue worker{{ $queue['oldest'] ? ', the oldest queued '.$queue['oldest']->diffForHumans() : '' }}@if ($queue['failed_24h'] !== null); {{ number_format($queue['failed_24h']) }} failed in the last 24 hours @endif.
+        @endif
+        {{ number_format($problems24h) }} warning(s) or error(s) in the last 24 hours.
+    </p>
+
+    <h2>Log</h2>
+    <nav class="dev" aria-label="Filter">
+        @foreach (\App\Http\Controllers\ActivityController::VIEWS as $key => [$name])
+            <a class="btn" href="{{ route('console.activity', $key === 'all' ? [] : ['view' => $key]) }}" @if ($view === $key && ($key !== 'all' || ! $source)) aria-current="page" style="background: var(--accent); border-color: var(--accent); color: #fff" @endif>{{ $name }}</a>
+        @endforeach
+        @if ($view === 'all')
+            <form method="GET" action="{{ route('console.activity') }}" style="margin-left: auto">
+                <select name="source" onchange="this.form.submit()" aria-label="Source">
+                    <option value="">Every source</option>
+                    @foreach ($sources as $s)
+                        <option value="{{ $s }}" @selected($source === $s)>{{ $s }}</option>
+                    @endforeach
+                </select>
+            </form>
+        @endif
+    </nav>
+
+    @if ($entries->isEmpty())
+        <p class="empty">Nothing recorded{{ $source ? ' from '.$source : '' }} yet.</p>
+    @else
+        <div class="table-scroll">
+            <table class="activity">
+                <thead>
+                    <tr><th>When</th><th>Source</th><th>What happened</th></tr>
+                </thead>
+                <tbody>
+                    @foreach ($entries as $entry)
+                        @php $data = $entry->data ?? []; @endphp
+                        <tr>
+                            <td class="mono" title="{{ $entry->created_at?->diffForHumans() }}">{{ $entry->created_at?->format('j M H:i') }}</td>
+                            <td>
+                                <a href="{{ route('console.activity', ['source' => $entry->source]) }}">{{ $entry->source }}</a>
+                                @if ($entry->level !== 'info')<br><span class="pill {{ $levelPill[$entry->level] ?? 'quiet' }}">{{ $entry->level }}</span>@endif
+                            </td>
+                            <td>
+                                {{ $entry->message }}
+
+                                @if (! empty($data['tier_changes']))
+                                    <details>
+                                        <summary>{{ count($data['tier_changes']) }} airport(s) changed tier</summary>
+                                        <table class="inner">
+                                            <thead><tr><th>Airport</th><th>Tier</th><th class="num">Movements (8 weeks)</th></tr></thead>
+                                            <tbody>
+                                                @foreach ($data['tier_changes'] as $c)
+                                                    <tr>
+                                                        <td><strong class="mono">{{ $c['icao'] }}</strong> <span class="muted">{{ $c['name'] }}</span></td>
+                                                        <td>
+                                                            {{ $c['from'] === null ? 'new' : 'T'.$c['from'] }} &rarr; T{{ $c['to'] }}
+                                                            @if ($c['from'] !== null)<span class="pill {{ $c['to'] < $c['from'] ? 'good' : 'warn' }}">{{ $c['to'] < $c['from'] ? 'up' : 'down' }}</span>@endif
+                                                        </td>
+                                                        <td class="num">{{ number_format($c['movements']) }}</td>
+                                                    </tr>
+                                                @endforeach
+                                            </tbody>
+                                        </table>
+                                    </details>
+                                @endif
+
+                                @php $rest = array_diff_key($data, ['tier_changes' => 1, 'tier_counts' => 1]); @endphp
+                                @if ($rest !== [])
+                                    <dl class="facts">
+                                        @foreach ($rest as $key => $value)
+                                            <div>
+                                                <dt>{{ $label($key) }}</dt>
+                                                <dd>
+                                                    @if (in_array($key, ['by_tier', 'full_by_tier'], true) && is_array($value))
+                                                        {{ $tiered($value) }}
+                                                    @elseif (is_array($value) && array_is_list($value) && isset($value[0]) && is_array($value[0]))
+                                                        {{ collect($value)->map(fn ($row) => collect($row)->filter(fn ($v) => is_scalar($v))->implode(' '))->take(20)->implode(', ') }}{{ count($value) > 20 ? ' and '.(count($value) - 20).' more' : '' }}
+                                                    @elseif (is_array($value))
+                                                        {{ json_encode($value) }}
+                                                    @elseif (is_bool($value))
+                                                        {{ $value ? 'yes' : 'no' }}
+                                                    @else
+                                                        {{ is_numeric($value) ? number_format((float) $value) : $value }}
+                                                    @endif
+                                                </dd>
+                                            </div>
+                                        @endforeach
+                                    </dl>
+                                @endif
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+        @if ($entries->hasPages())
+            <p class="muted" style="display: flex; justify-content: space-between">
+                <span>@if ($entries->previousPageUrl())<a href="{{ $entries->previousPageUrl() }}">&larr; Newer</a>@endif</span>
+                <span>Page {{ $entries->currentPage() }} of {{ $entries->lastPage() }}</span>
+                <span>@if ($entries->nextPageUrl())<a href="{{ $entries->nextPageUrl() }}">Older &rarr;</a>@endif</span>
+            </p>
+        @endif
+    @endif
+
+    <style>
+        table.activity td:first-child { white-space: nowrap; }
+        table.activity td:nth-child(2) { white-space: nowrap; }
+        table.inner { margin-top: 8px; font-size: 13.5px; }
+        table.inner th, table.inner td { padding: 5px 10px; }
+        dl.facts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 0 0; font-size: 13px; }
+        dl.facts div { display: flex; gap: 6px; }
+        dl.facts dt { color: var(--muted); }
+        dl.facts dd { margin: 0; font-weight: 600; color: var(--ink); }
+        details summary { margin-top: 6px; }
+    </style>
+@endsection

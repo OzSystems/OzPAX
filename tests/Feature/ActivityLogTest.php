@@ -1,0 +1,94 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\CalculateAirportTiers;
+use App\Jobs\RecordVatsimFlights;
+use App\Models\ActivityLog;
+use App\Models\Airport;
+use App\Models\User;
+use App\Support\Access;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+class ActivityLogTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow('2026-12-21 10:00:00');
+    }
+
+    public function test_a_tier_recalculation_records_which_airports_changed_tier(): void
+    {
+        Airport::create(['icao' => 'YSSY', 'name' => 'Sydney', 'lat' => -33.9, 'lon' => 151.1, 'is_vatpac' => true, 'tier' => 1]);
+        Airport::create(['icao' => 'YSCB', 'name' => 'Canberra', 'lat' => -35.3, 'lon' => 149.1, 'is_vatpac' => true, 'tier' => 5]);
+        Airport::create(['icao' => 'YMAY', 'name' => 'Albury', 'lat' => -36.0, 'lon' => 146.9, 'is_vatpac' => true, 'tier' => 4, 'movements_8w' => 30]);
+
+        // 120 Sydney-Canberra flights: Canberra up to tier 3; Albury had no movements, so down to tier 5
+        $rows = [];
+        for ($i = 0; $i < 120; $i++) {
+            $at = now()->subDays(1 + $i % 30);
+            $rows[] = ['cid' => 1000 + $i, 'callsign' => "T{$i}", 'dep' => 'YSSY', 'arr' => 'YSCB', 'logon_time' => $at, 'departed_at' => $at, 'landed_at' => $at, 'created_at' => $at, 'updated_at' => $at];
+        }
+        DB::table('flights')->insert($rows);
+
+        (new CalculateAirportTiers)->handle();
+
+        $entry = ActivityLog::where('source', 'CalculateAirportTiers')->sole();
+        $this->assertStringContainsString('2 tier change(s): 1 up, 1 down or new.', $entry->message);
+        $this->assertSame([['YSCB', 5, 3], ['YMAY', 4, 5]], array_map(fn ($c) => [$c['icao'], $c['from'], $c['to']], $entry->data['tier_changes']));
+
+        // Run again: nothing changes, nothing listed
+        (new CalculateAirportTiers)->handle();
+        $this->assertStringContainsString('No tier changes.', ActivityLog::where('source', 'CalculateAirportTiers')->latest('id')->first()->message);
+
+        $page = $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/activity?view=tiers')->assertOk()
+            ->assertSeeText('2 airport(s) changed tier')
+            ->assertSeeText('Canberra');
+        $this->assertCount(1, $page->viewData('entries'));
+    }
+
+    public function test_the_page_shows_generation_runs_and_job_health_to_report_holders_only(): void
+    {
+        ActivityLog::record('GeneratePassengerItineraries', 'Generated 42 passengers.', ['generated' => 42, 'by_tier' => [1 => 30, 2 => 12, 3 => 0, 4 => 0, 5 => 0]]);
+        ActivityLog::record('AirlabsClient', 'Failed to fetch airport data for YXXX - timeout', [], 'error');
+        Cache::put(RecordVatsimFlights::LAST_RUN_KEY, now()->subSeconds(20)->toIso8601String());
+
+        $this->get('/console/activity')->assertRedirect();
+        $this->actingAs($this->user([Access::VIEW_DECISIONS]))->get('/console/activity')->assertForbidden();
+
+        $page = $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/activity')->assertOk();
+        $page->assertSeeText('Generated 42 passengers.')->assertSeeText('T1 30 · T2 12')->assertSeeText('timeout')
+            ->assertSeeText('Reads the VATSIM feed')->assertSeeText('On time')->assertSeeText('Not seen');
+
+        $listed = fn (string $query) => $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/activity?'.$query)->assertOk()->viewData('entries')->pluck('source')->all();
+        $this->assertSame(['AirlabsClient'], $listed('view=problems'));
+        $this->assertSame(['GeneratePassengerItineraries'], $listed('view=generation'));
+        $this->assertSame(['AirlabsClient'], $listed('source=AirlabsClient'));
+    }
+
+    public function test_old_lines_are_pruned(): void
+    {
+        ActivityLog::record('SyncAirports', 'old');
+        ActivityLog::query()->update(['created_at' => now()->subDays(config('passengers.activity_log_days') + 1)]);
+        ActivityLog::record('SyncAirports', 'new');
+
+        $this->artisan('model:prune', ['--model' => [ActivityLog::class]])->assertSuccessful();
+
+        $this->assertSame(['new'], ActivityLog::pluck('message')->all());
+    }
+
+    private function user(array $attributes): User
+    {
+        return User::fromAccount([
+            'cid' => 1234567, 'active' => true, 'roles' => ['Member'], 'attributes' => $attributes,
+            'name' => ['first' => 'Test', 'short' => 'Test M', 'full' => 'Test M 1234567'],
+        ]);
+    }
+}

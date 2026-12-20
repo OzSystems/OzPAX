@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\ActivityLog;
 use GuzzleHttp\Client;
-use Illuminate\Support\Facades\Log;
 
 /**
  * VATSpy's FIR boundaries, cached to disk, for the map overlay and for
@@ -41,7 +41,7 @@ class FirBoundaries
                     throw $e;
                 }
 
-                Log::warning('FirBoundaries: refresh failed, serving stale cached copy - '.$e->getMessage());
+                ActivityLog::record('FirBoundaries', 'Refresh failed, serving stale cached copy - '.$e->getMessage(), [], 'warning');
             }
         }
 

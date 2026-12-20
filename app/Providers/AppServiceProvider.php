@@ -2,11 +2,14 @@
 
 namespace App\Providers;
 
+use App\Models\ActivityLog;
 use App\Models\User;
 use App\Services\OzSystems\MemberProvider;
 use App\Services\OzSystems\Members;
 use App\Support\Access;
+use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 
@@ -45,5 +48,13 @@ class AppServiceProvider extends ServiceProvider
 
         // Any console attribute opens the console: its home and the Console link. Each page then asks for its own.
         Gate::define(Access::OPEN_CONSOLE, fn (User $user) => collect(Access::CONSOLE_ATTRIBUTES)->contains(fn ($a) => $user->holds($a)));
+
+        // A job that threw, on the console's activity page
+        Event::listen(JobFailed::class, fn (JobFailed $event) => ActivityLog::record(
+            class_basename($event->job->resolveName()),
+            'Failed: '.$event->exception->getMessage(),
+            ['exception' => get_class($event->exception), 'at' => $event->exception->getFile().':'.$event->exception->getLine()],
+            'error'
+        ));
     }
 }

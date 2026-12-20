@@ -7,6 +7,7 @@ use App\Jobs\PurgeUnflownPassengers;
 use App\Jobs\RecordVatsimFlights;
 use App\Jobs\SyncAirports;
 use App\Jobs\TopUpPassengerNamePool;
+use App\Models\ActivityLog;
 use App\Models\Airport;
 use App\Models\BoardingDecision;
 use App\Models\Flight;
@@ -38,7 +39,7 @@ Schedule::job(new GeneratePassengerItineraries)->hourlyAt('21');
 Schedule::job(new PurgeUnflownPassengers)->dailyAt('03:20');
 
 // The passenger decision console's records, kept config('passengers.decision_log_days') days
-Schedule::command('model:prune', ['--model' => [BoardingDecision::class, PassengerEvent::class]])->dailyAt('03:30');
+Schedule::command('model:prune', ['--model' => [BoardingDecision::class, PassengerEvent::class, ActivityLog::class]])->dailyAt('03:30');
 
 // The copy of OzSystems' accounts (App\Services\OzSystems\Members), as on OzServer. Where nothing runs
 // the scheduler, EnsureOzSystemsSession refreshes it after a page instead, once it is five minutes old.
@@ -140,6 +141,7 @@ Artisan::command('passengers:reset {before : Delete passengers generated before 
     Cache::forget(HomeStats::CACHE_KEY);
 
     $this->info('Deleted '.number_format($deleted).' passengers and '.number_format($decisions).' boarding decisions.');
+    ActivityLog::record('PassengersReset', 'Deleted '.number_format($deleted).' passengers generated before '.$before->toDateString().' and '.number_format($decisions).' boarding decisions.', ['before' => $before->toDateString(), 'passengers' => $deleted, 'decisions' => $decisions], 'warning');
 
     return 0;
 })->purpose('Delete every passenger generated before a date, with their flights and events, and older boarding decisions');

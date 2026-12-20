@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Models\ActivityLog;
 use App\Models\Flight;
 use App\Services\FlightChangeAudit;
 use App\Services\InternationalDestinationRouter;
@@ -9,7 +10,6 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Re-applies today's rules to every recorded flight - run it after adding or removing international
@@ -111,8 +111,8 @@ class RecalculateFlightReroutes implements ShouldQueue
 
         Cache::forever($this->apply ? self::LAST_RUN_KEY : self::LAST_PREVIEW_KEY, $this->report);
 
-        Log::info(sprintf(
-            'RecalculateFlightReroutes: %s %d of %d flight(s)%s.',
+        ActivityLog::record('RecalculateFlightReroutes', sprintf(
+            '%s %d of %d flight(s)%s.',
             $this->apply ? 'changed' : 'would change',
             $flightsChanged,
             $checked,

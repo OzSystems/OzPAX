@@ -13,6 +13,7 @@
     @can(\App\Support\Access::VIEW_REPORTS)
         <nav class="dev" aria-label="Reports">
             <span class="dev-label">Reports</span>
+            <a class="btn" href="{{ route('console.activity') }}">Activity</a>
             <a class="btn" href="{{ route('console.viability') }}">Itinerary viability</a>
             <a class="btn" href="{{ route('console.visits') }}">Page visits</a>
             <a class="btn" href="{{ route('console.changes') }}">Airport changes</a>

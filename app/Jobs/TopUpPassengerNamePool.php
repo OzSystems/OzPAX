@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Models\ActivityLog;
 use App\Models\Passenger;
 use App\Models\PassengerName;
 use App\Services\PassengerNamePool;
@@ -10,7 +11,6 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Fills the name pool from randomuser.me, then names any active passenger
@@ -49,7 +49,7 @@ class TopUpPassengerNamePool implements ShouldQueue
             $names = $provider->fetchNames(min(config('passengers.name_pool.batch_size'), $target - $total));
 
             if ($names === []) {
-                Log::warning('TopUpPassengerNamePool: fetchNames returned nothing (API unreachable?) - stopping this run.');
+                ActivityLog::record('TopUpPassengerNamePool', 'fetchNames returned nothing (API unreachable?) - stopping this run.', [], 'warning');
 
                 break;
             }
@@ -60,8 +60,8 @@ class TopUpPassengerNamePool implements ShouldQueue
 
         $named = $pool->nameTheNameless();
 
-        Log::info(sprintf(
-            'TopUpPassengerNamePool: pool at %d/%d, added %d names, named %d nameless passengers, %d still nameless.',
+        ActivityLog::record('TopUpPassengerNamePool', sprintf(
+            'Pool at %d/%d, added %d names, named %d nameless passengers, %d still nameless.',
             $pool->totalCount(),
             $target,
             $added,

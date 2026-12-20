@@ -2,11 +2,11 @@
 
 namespace App\Jobs;
 
+use App\Models\ActivityLog;
 use App\Models\Airport;
 use App\Services\FirBoundaries;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Re-checks airports not from VATSpy against the VATPAC FIR boundaries and
@@ -24,6 +24,7 @@ class ReclassifyVatpacAirports implements ShouldQueue
     {
         $airports = Airport::whereNull('fir_code')->get();
         $changed = 0;
+        $list = [];
 
         foreach ($airports as $airport) {
             // lat=0 AND lon=0 together is the "unresolved coordinates" sentinel.
@@ -43,13 +44,13 @@ class ReclassifyVatpacAirports implements ShouldQueue
             $airport->save();
             $changed++;
 
-            Log::info('ReclassifyVatpacAirports: '.$airport->icao.' is_vatpac='.($shouldBeVatpac ? 'true' : 'false').($fir ? " ({$fir})" : ''));
+            $list[] = ['icao' => $airport->icao, 'name' => $airport->name, 'vatpac' => $shouldBeVatpac, 'fir' => $fir];
         }
 
-        Log::info(sprintf(
-            'ReclassifyVatpacAirports: checked %d Airlabs-resolved airports, reclassified %d.',
+        ActivityLog::record('ReclassifyVatpacAirports', sprintf(
+            'Checked %d Airlabs-resolved airports, reclassified %d.',
             $airports->count(),
             $changed
-        ));
+        ), array_filter(['reclassified' => array_slice($list, 0, 500)]));
     }
 }

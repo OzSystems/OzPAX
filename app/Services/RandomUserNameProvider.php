@@ -2,9 +2,9 @@
 
 namespace App\Services;
 
+use App\Models\ActivityLog;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Sources realistic passenger names from randomuser.me - free, no API key
@@ -52,7 +52,7 @@ class RandomUserNameProvider
                 'nationality' => $result['nat'] ?? null,
             ], $data['results'] ?? []);
         } catch (GuzzleException $e) {
-            Log::error('RandomUserNameProvider: failed to fetch names - '.$e->getMessage());
+            ActivityLog::record('RandomUserNameProvider', 'Failed to fetch names - '.$e->getMessage(), [], 'error');
 
             return [];
         }

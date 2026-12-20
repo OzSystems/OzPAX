@@ -2,9 +2,9 @@
 
 namespace App\Services;
 
+use App\Models\ActivityLog;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
-use Illuminate\Support\Facades\Log;
 
 class AirlabsClient
 {
@@ -45,7 +45,7 @@ class AirlabsClient
             return $data['response'][0] ?? null;
 
         } catch (GuzzleException $e) {
-            Log::error("AirlabsClient: failed to fetch airport data for {$icao} - ".$e->getMessage());
+            ActivityLog::record('AirlabsClient', "Failed to fetch airport data for {$icao} - ".$e->getMessage(), [], 'error');
 
             return false;
         }

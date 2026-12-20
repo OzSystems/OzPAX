@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ActivityController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\ConsoleController;
@@ -76,6 +77,7 @@ Route::middleware(['auth', 'throttle:120,1,console'])->prefix('console')->name('
     Route::middleware('can:'.Access::VIEW_REPORTS)->group(function () {
         Route::get('/viability', [ConsoleController::class, 'viability'])->name('viability');
         Route::get('/visits', [ConsoleController::class, 'visits'])->name('visits');
+        Route::get('/activity', [ActivityController::class, 'index'])->name('activity');
         Route::get('/changes', [ConsoleToolsController::class, 'changes'])->name('changes');
         Route::get('/aircraft-types', [ConsoleToolsController::class, 'aircraftTypes'])->name('aircraft-types');
         Route::post('/aircraft-types/check', [ConsoleToolsController::class, 'checkAircraftTypes'])->name('aircraft-types.check');
