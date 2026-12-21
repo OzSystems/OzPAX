@@ -416,6 +416,37 @@ class EventPassengersTest extends TestCase
         $this->assertSame(50, VatsimEvent::find(22063)->generated['YSSY|YMML'], 'none after the event ends');
     }
 
+    public function test_trips_are_kept_when_the_database_hands_back_the_routes_with_their_keys_reordered(): void
+    {
+        Carbon::setTestNow('2026-12-21 06:15:00');
+        $this->fakeFeed([$this->milkRun()]);
+        $this->runJob();
+
+        // MySQL's JSON columns sort each object's keys (shortest first), and a trip's details were already worked out
+        DB::table('vatsim_events')->where('id', 22063)->update([
+            'routes' => json_encode(array_map(fn ($r) => ['route' => $r['route'], 'arrival' => $r['arrival'], 'departure' => $r['departure']], $this->milkRun()['routes'])),
+            'trips' => json_encode(array_map(fn ($t) => ['route' => 'KEPT'] + $t, VatsimEvent::find(22063)->trips)),
+        ]);
+
+        Carbon::setTestNow('2026-12-21 06:30:00');
+        $this->runJob();
+
+        $this->assertSame(['KEPT'], array_values(array_unique(array_column(VatsimEvent::find(22063)->trips, 'route'))), 'the same trips, not worked out again');
+    }
+
+    public function test_events_generate_runs_the_job_now_and_says_what_it_did(): void
+    {
+        Carbon::setTestNow('2026-12-21 06:15:00');
+        $this->fakeFeed([$this->milkRun()]);
+
+        $this->artisan('events:generate')
+            ->expectsOutputToContain('1 event(s) in the feed for PAC.')
+            ->expectsOutputToContain('Milk Run Monday: made')
+            ->assertSuccessful();
+
+        $this->assertGreaterThan(0, Passenger::where('vatsim_event_id', 22063)->count());
+    }
+
     // --- helpers ---
 
     /** @return array<int, array{dep: string, arr: string, route: ?string, target: int}> */

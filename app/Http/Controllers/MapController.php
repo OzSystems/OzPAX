@@ -267,11 +267,15 @@ class MapController extends Controller
         $firstDep = DB::table('passenger_flight_history as first')
             ->joinSub($firstLegIds, 'fl', 'fl.id', '=', 'first.id')
             ->select('first.passenger_id', 'first.dep');
-        $counts = DB::table('passengers as p')
+        // Each passenger's trip first, then counted: grouping on plain columns, as MySQL's ONLY_FULL_GROUP_BY wants
+        // (it merges h into this query, so a coalesce in GROUP BY no longer matches the one selected)
+        $byPassenger = DB::table('passengers as p')
             ->leftJoinSub($firstDep, 'h', 'h.passenger_id', '=', 'p.id')
             ->whereIn('p.vatsim_event_id', $events->pluck('id'))
-            ->groupBy('p.vatsim_event_id', DB::raw('coalesce(h.dep, p.current_icao)'), 'p.destination_icao', 'p.status')
-            ->get(['p.vatsim_event_id', DB::raw('coalesce(h.dep, p.current_icao) as dep'), 'p.destination_icao', 'p.status', DB::raw('count(*) as n')])
+            ->select(['p.vatsim_event_id', DB::raw('coalesce(h.dep, p.current_icao) as dep'), 'p.destination_icao', 'p.status']);
+        $counts = DB::query()->fromSub($byPassenger, 't')
+            ->groupBy('t.vatsim_event_id', 't.dep', 't.destination_icao', 't.status')
+            ->get(['t.vatsim_event_id', 't.dep', 't.destination_icao', 't.status', DB::raw('count(*) as n')])
             ->groupBy('vatsim_event_id');
 
         return response()->json(['events' => $events->map(function (VatsimEvent $event) use ($counts, $now) {

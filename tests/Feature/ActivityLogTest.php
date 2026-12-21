@@ -73,6 +73,33 @@ class ActivityLogTest extends TestCase
         $this->assertSame(['AirlabsClient'], $listed('source=AirlabsClient'));
     }
 
+    public function test_runs_come_from_the_schedule_and_late_means_not_reported_since_last_due(): void
+    {
+        Carbon::setTestNow('2026-12-21 10:40:00');
+        // Generation is due hourly at :21: reported at 10:22, on time
+        ActivityLog::record('GeneratePassengerItineraries', 'Generated 1 passenger.');
+        ActivityLog::query()->update(['created_at' => '2026-12-21 10:22:00']);
+        // Events every 15 minutes: last reported at 10:01, so it missed 10:15 and 10:30
+        ActivityLog::record('GenerateEventPassengers', 'old');
+        ActivityLog::where('source', 'GenerateEventPassengers')->update(['created_at' => '2026-12-21 10:01:00']);
+        // The tiers job threw on its last run
+        ActivityLog::record('CalculateAirportTiers', 'Failed: boom', [], 'error');
+
+        $page = $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/activity')->assertOk();
+        $health = collect($page->viewData('health'))->keyBy('source');
+
+        $this->assertSame('hourly at :21', $health['GeneratePassengerItineraries']['every']);
+        $this->assertFalse($health['GeneratePassengerItineraries']['late']);
+        $this->assertSame('2026-12-21 11:21', $health['GeneratePassengerItineraries']['next']->format('Y-m-d H:i'));
+        $this->assertSame('every 15 minutes', $health['GenerateEventPassengers']['every']);
+        $this->assertTrue($health['GenerateEventPassengers']['late']);
+        $this->assertSame('daily at 21:00', $health['PurgeUnflownPassengers']['every']);
+        $this->assertSame('every 15 seconds', $health['RecordVatsimFlights']['every']);
+        $this->assertFalse($health['model:prune']['reports']);
+        $this->assertSame('daily at 03:30', $health['model:prune']['every']);
+        $page->assertSeeText('Failed')->assertSeeText("Doesn't report here", false);
+    }
+
     public function test_a_code_filed_as_digits_is_still_compared_as_text(): void
     {
         Airport::create(['icao' => 'YSSY', 'name' => 'Sydney', 'lat' => -33.9, 'lon' => 151.1, 'is_vatpac' => true, 'tier' => 1]);

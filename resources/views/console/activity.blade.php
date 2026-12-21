@@ -19,13 +19,24 @@
                 <tr><th>Job</th><th>Runs</th><th>Last run</th><th>Last said</th></tr>
             </thead>
             <tbody>
-                @foreach ($health as $source => $job)
+                @forelse ($health as $job)
                     <tr>
-                        <td><strong>{{ $job['label'] }}</strong><br><span class="muted mono">{{ $source }}</span></td>
-                        <td>{{ $job['every'] }}</td>
+                        <td><strong>{{ $job['label'] }}</strong><br><span class="muted mono">{{ $job['source'] }}</span></td>
                         <td>
-                            @if ($job['last'])
-                                <span class="pill {{ $job['late'] ? 'bad' : 'good' }}">{{ $job['late'] ? 'Late' : 'On time' }}</span>
+                            <span title="{{ $job['expression'] }}">{{ $job['every'] }}</span>
+                            @if ($job['next'])<br><span class="muted" title="{{ $job['next']->format('j M Y H:i:s') }}Z">next {{ $job['next']->diffForHumans() }}</span>@endif
+                        </td>
+                        <td>
+                            @if (! $job['reports'])
+                                <span class="muted">Doesn't report here</span>
+                            @elseif ($job['last'])
+                                @if ($job['late'])
+                                    <span class="pill bad">Late</span>
+                                @elseif ($job['level'] === 'error')
+                                    <span class="pill bad">Failed</span>
+                                @else
+                                    <span class="pill good">On time</span>
+                                @endif
                                 <span title="{{ $job['last']->format('j M Y H:i:s') }}Z">{{ $job['last']->diffForHumans() }}</span>
                             @else
                                 <span class="pill bad">Not seen</span>
@@ -40,12 +51,14 @@
                             @endif
                         </td>
                     </tr>
-                @endforeach
+                @empty
+                    <tr><td colspan="4" class="muted">Couldn't read the schedule (php artisan schedule:list).</td></tr>
+                @endforelse
             </tbody>
         </table>
     </div>
     <p class="muted">
-        Late means the job hasn't reported in well over its interval: the scheduler or the queue worker may have stopped.
+        Runs is read from the scheduler itself (php artisan schedule:list). Late means the job hasn't reported since it was last due: the scheduler or the queue worker may have stopped. Failed means its last run threw an error, shown under Last said.
         @if ($queue)
             {{ number_format($queue['pending']) }} job(s) waiting for the queue worker{{ $queue['oldest'] ? ', the oldest queued '.$queue['oldest']->diffForHumans() : '' }}@if ($queue['failed_24h'] !== null); {{ number_format($queue['failed_24h']) }} failed in the last 24 hours @endif.
         @endif

@@ -157,7 +157,7 @@ class GenerateEventPassengers implements ShouldQueue
             // traffic alone (a one-airport event's busiest routes, a big event's busiest airport) - a trip that
             // dropped out would cancel its passengers. The targets follow the current settings.
             $listed = ['airports' => array_map(fn ($icao) => ['icao' => $icao], $airports), 'routes' => $routes];
-            $trips = $event !== null && $event->airports === $listed['airports'] && $event->routes === $listed['routes'] && $event->trips !== []
+            $trips = $event !== null && self::same($event->airports, $listed['airports']) && self::same($event->routes, $listed['routes']) && $event->trips !== []
                 ? array_map(fn (array $t) => ['target' => $tripsFor->target($t['dep'], $t['arr'], $start, $end)] + $t, $event->trips)
                 : $tripsFor->for($airports, $routes, $start, $end);
 
@@ -199,6 +199,20 @@ class GenerateEventPassengers implements ShouldQueue
         }
 
         return $result;
+    }
+
+    /** The same list, whatever order each entry's keys come back in (MySQL's JSON columns sort them). */
+    private static function same(?array $a, ?array $b): bool
+    {
+        $sorted = fn (?array $list) => array_map(function ($item) {
+            if (is_array($item)) {
+                ksort($item);
+            }
+
+            return $item;
+        }, $list ?? []);
+
+        return $sorted($a) === $sorted($b);
     }
 
     /** Event passengers on the ground whose window has closed, or whose event or trip is gone. */
@@ -326,13 +340,18 @@ class GenerateEventPassengers implements ShouldQueue
             ->joinSub($firstLegIds, 'fl', 'fl.id', '=', 'first.id')
             ->select('first.passenger_id', 'first.dep');
 
-        return DB::table('passengers as p')
+        // Each passenger's trip first, then counted: grouping on plain columns, as MySQL's ONLY_FULL_GROUP_BY wants
+        // (it merges h into this query, so a coalesce in GROUP BY no longer matches the one selected)
+        $left = DB::table('passengers as p')
             ->leftJoinSub($firstDep, 'h', 'h.passenger_id', '=', 'p.id')
             ->where('p.vatsim_event_id', $event->id)
             ->where(fn ($q) => $q->where('p.status', 'boarded')->orWhereNotNull('h.dep'))
-            ->groupBy(DB::raw('coalesce(h.dep, p.current_icao)'), 'p.destination_icao')
-            ->get([DB::raw('coalesce(h.dep, p.current_icao) as dep'), 'p.destination_icao', DB::raw('count(*) as n')])
-            ->mapWithKeys(fn ($row) => [$row->dep.'|'.$row->destination_icao => (int) $row->n])
+            ->select([DB::raw('coalesce(h.dep, p.current_icao) as trip_dep'), 'p.destination_icao as trip_arr']);
+
+        return DB::query()->fromSub($left, 'l')
+            ->groupBy('l.trip_dep', 'l.trip_arr')
+            ->get(['l.trip_dep', 'l.trip_arr', DB::raw('count(*) as n')])
+            ->mapWithKeys(fn ($row) => [$row->trip_dep.'|'.$row->trip_arr => (int) $row->n])
             ->all();
     }
 
