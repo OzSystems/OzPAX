@@ -109,6 +109,7 @@
                     </a>
                     <nav class="links" aria-label="Site">
                         <a href="{{ route('live') }}">Live map</a>
+                        <a href="{{ route('stats') }}" @if (request()->routeIs('stats')) class="active" aria-current="page" @endif>Stats</a>
                         @include('partials.account-links')
                     </nav>
                 </div>
@@ -121,11 +122,16 @@
                     @yield('intro')
                 </div>
 
-                <nav class="tabs" aria-label="Dashboard">
-                    @foreach (\App\Http\Controllers\DashboardController::PAGES as $route => $label)
-                        <a href="{{ route($route) }}" @if (request()->routeIs($route)) aria-current="page" @endif>{{ $label }}</a>
-                    @endforeach
-                </nav>
+                {{-- The dashboard's tabs; a page of its own (the stats) sets its own --}}
+                @hasSection('tabs')
+                    @yield('tabs')
+                @else
+                    <nav class="tabs" aria-label="Dashboard">
+                        @foreach (\App\Http\Controllers\DashboardController::PAGES as $route => $label)
+                            <a href="{{ route($route) }}" @if (request()->routeIs($route)) aria-current="page" @endif>{{ $label }}</a>
+                        @endforeach
+                    </nav>
+                @endif
             </div>
         </header>
 

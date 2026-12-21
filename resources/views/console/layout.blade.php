@@ -108,6 +108,7 @@
                     </a>
                     <nav class="links" aria-label="Site">
                         <a href="{{ route('live') }}">Live map</a>
+                        <a href="{{ route('stats') }}">Stats</a>
                         @include('partials.account-links')
                     </nav>
                 </div>

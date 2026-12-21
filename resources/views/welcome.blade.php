@@ -199,6 +199,7 @@
                     <a class="map" href="{{ route('past-flights') }}">History</a>
                     <a class="map" href="{{ route('recent') }}">Recent</a>
                     <a class="map" href="{{ route('heatmap') }}">Heatmap</a>
+                    <a href="{{ route('stats') }}">Stats</a>
                     <span class="sep" aria-hidden="true"></span>
                     @include('partials.account-links')
                 </nav>

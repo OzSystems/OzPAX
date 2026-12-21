@@ -11,6 +11,8 @@ const LIVE_MOST_TRAVELLED_URL = '/flights/live/most-travelled';
 const LIVE_ITINERARY_STATS_URL = '/flights/live/itinerary-stats';
 const LIVE_EVENTS_URL = '/flights/live/events';
 const passengerDetailUrl = (id) => `/flights/live/passengers/${id}`;
+const flightManifestUrl = (sessionId) => `/flights/live/flights/${sessionId}/manifest`;
+const MOST_TRAVELLED_EVERY_MS = 60_000; // and only while its panel is open
 const POLL_MS = 20_000; // VATSIM datafeed is cached server-side for 15s
 const TRAVELLED_PANEL_MINIMIZED_KEY = 'ozpax-travelled-panel-minimized';
 const LAYER_SETTINGS_KEY = 'ozpax-live-layers';
@@ -441,10 +443,8 @@ function topParts(entries, colors, othersLabel) {
 
 // Who's on a flight: those getting off where it lands first, then each place they're connecting on to.
 function manifestParts(p) {
-    const byDestination = new Map();
-    for (const m of JSON.parse(p.manifest_json ?? '[]')) {
-        byDestination.set(m.destination, (byDestination.get(m.destination) ?? 0) + 1);
-    }
+    // On board by where they're going (MapController::buildLiveFlights); names come with the passenger list
+    const byDestination = new Map(Object.entries(JSON.parse(p.manifest_by_destination_json ?? '{}')).map(([icao, n]) => [icao, Number(n)]));
 
     const off = byDestination.get(p.arr) ?? 0;
     byDestination.delete(p.arr);
@@ -613,8 +613,16 @@ function renderManifestTable() {
     bindPanelClose(panel, () => (manifestTableState = null));
 }
 
-function showManifestTable(callsign, manifestJson) {
-    manifestTableState = { callsign, manifest: JSON.parse(manifestJson ?? '[]'), sortKey: 'destination', sortDir: 'asc' };
+async function showManifestTable(callsign, sessionId) {
+    let manifest;
+    try {
+        manifest = await fetchJson(flightManifestUrl(sessionId));
+    } catch {
+        return;
+    }
+    if (!Array.isArray(manifest)) return;
+
+    manifestTableState = { callsign, manifest, sortKey: 'destination', sortDir: 'asc' };
     renderManifestTable();
 }
 
@@ -625,7 +633,7 @@ document.addEventListener('click', (e) => {
 
     const callsign = link.dataset.callsign;
     const feature = [...flightsData.features, ...groundFlights].find((f) => f.properties.callsign === callsign);
-    if (feature) showManifestTable(callsign, feature.properties.manifest_json);
+    if (feature) showManifestTable(callsign, feature.properties.session_id);
 });
 
 document.addEventListener('click', (e) => {
@@ -1252,6 +1260,18 @@ function onStatsClick(e) {
 
 // "Most travelled", sorted by the server (MapController::liveMostTravelled).
 let mostTravelled = [];
+let mostTravelledAt = 0;
+
+// Only while its panel is open, and at most once a minute: it changes slowly.
+async function loadMostTravelled(force = false) {
+    const panel = document.getElementById('travelled-panel');
+    if (!panel || panel.classList.contains('minimized')) return;
+    if (!force && performance.now() - mostTravelledAt < MOST_TRAVELLED_EVERY_MS) return;
+
+    mostTravelledAt = performance.now();
+    mostTravelled = await fetchJson(LIVE_MOST_TRAVELLED_URL).catch(() => mostTravelled);
+    if (ctx.alive()) renderMostTravelled();
+}
 
 function renderMostTravelled() {
     const body = document.getElementById('travelled-panel-body');
@@ -1302,6 +1322,7 @@ function initTravelledPanelToggle() {
 
     toggle.addEventListener('click', () => {
         minimized = panel.classList.toggle('minimized');
+        if (!minimized) loadMostTravelled(true);
         try {
             localStorage.setItem(TRAVELLED_PANEL_MINIMIZED_KEY, minimized ? '1' : '0');
         } catch {
@@ -1758,14 +1779,25 @@ export async function mount(context) {
 
     applyLayerSettings();
 
+    let refreshing = false;
     const refresh = async () => {
-        const [flights, airports, passengers, travelled, events] = await Promise.all([
-            fetchJson(LIVE_FLIGHTS_URL),
-            fetchJson(LIVE_AIRPORTS_URL),
-            fetchJson(LIVE_PASSENGERS_URL),
-            fetchJson(LIVE_MOST_TRAVELLED_URL),
-            fetchJson(LIVE_EVENTS_URL).catch(() => ({ events: [] })),
-        ]);
+        // Nothing to see in a hidden tab; it catches up when shown again. One refresh at a time.
+        if (document.hidden || refreshing) return;
+        refreshing = true;
+
+        let flights, airports, passengers, events;
+        try {
+            [flights, airports, passengers, events] = await Promise.all([
+                fetchJson(LIVE_FLIGHTS_URL),
+                fetchJson(LIVE_AIRPORTS_URL),
+                fetchJson(LIVE_PASSENGERS_URL),
+                fetchJson(LIVE_EVENTS_URL).catch(() => ({ events: [] })),
+            ]);
+        } catch {
+            return; // try again next time
+        } finally {
+            refreshing = false;
+        }
         if (!ctx.alive()) return;
 
         groundFlights = flights.features.filter((f) => f.properties.status === 'on_ground');
@@ -1773,7 +1805,6 @@ export async function mount(context) {
         polledAt = performance.now();
         flightsData = { ...flights, features: polledFlights };
         airportsData = attachLatProperty(mergeAirportPassengers(airports, passengers));
-        mostTravelled = travelled;
         liveEvents = events?.events ?? [];
 
         map.getSource('live-flights')?.setData(flightsData);
@@ -1781,10 +1812,14 @@ export async function mount(context) {
 
         applySelection();
         renderStats();
-        renderMostTravelled();
+        loadMostTravelled();
 
         if (moreStatsOpen) loadItineraryStats();
     };
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) refresh();
+    }, { signal: ctx.signal });
 
     // A passenger linked from the console (live#passenger=123)
     const linked = /^#passenger=(\d+)$/.exec(window.location.hash);

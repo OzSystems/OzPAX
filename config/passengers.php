@@ -110,6 +110,9 @@ return [
     // After that, anyone on board goes back to where they boarded.
     'reconnect_grace_minutes' => 8,
 
+    // Cache store the live map's answers are shared in for a few seconds. File, as the flights answer can be large.
+    'live_map_cache_store' => env('LIVE_MAP_CACHE_STORE', 'file'),
+
     // Days the decision console keeps its records.
     'decision_log_days' => 3,
 

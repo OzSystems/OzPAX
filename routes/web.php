@@ -7,6 +7,7 @@ use App\Http\Controllers\ConsoleController;
 use App\Http\Controllers\ConsoleToolsController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\MapController;
+use App\Http\Controllers\NetworkStatsController;
 use App\Http\Controllers\PlanFlightController;
 use App\Http\Controllers\StatsController;
 use App\Http\Middleware\CountPageVisit;
@@ -34,6 +35,7 @@ Route::get('/flights/live/passengers', [MapController::class, 'livePassengers'])
 Route::get('/flights/live/most-travelled', [MapController::class, 'liveMostTravelled'])->name('live.most-travelled');
 Route::get('/flights/live/itinerary-stats', [MapController::class, 'liveItineraryStats'])->name('live.itinerary-stats');
 Route::get('/flights/live/events', [MapController::class, 'liveEvents'])->name('live.events');
+Route::get('/flights/live/flights/{session}/manifest', [MapController::class, 'flightManifest'])->name('live.flights.manifest');
 Route::get('/flights/live/passengers/{passenger}', [MapController::class, 'passengerDetail'])->name('live.passengers.show');
 
 Route::get('/flights/fir-boundaries', [MapController::class, 'firBoundaries'])->name('fir-boundaries');
@@ -44,6 +46,8 @@ Route::get('/flights/past/routes', [MapController::class, 'pastRoutes'])->name('
 Route::get('/flights/recent', [MapController::class, 'recent'])->middleware(CountPageVisit::class.':recent')->name('recent');
 Route::get('/flights/recent/airports', [MapController::class, 'recentAirports'])->name('recent.airports');
 Route::get('/flights/recent/routes', [MapController::class, 'recentRoutes'])->name('recent.routes');
+
+Route::get('/stats', [NetworkStatsController::class, 'index'])->middleware(['throttle:60,1,stats', CountPageVisit::class.':stats'])->name('stats');
 
 Route::get('/flights/heatmap', [MapController::class, 'heatmap'])->middleware(CountPageVisit::class.':heatmap')->name('heatmap');
 

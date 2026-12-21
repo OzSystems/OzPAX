@@ -12,16 +12,29 @@ use App\Models\VatsimEvent;
 use App\Services\FirBoundaries;
 use App\Services\PassengerOptions;
 use App\Support\Access;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class MapController extends Controller
 {
     /** How far back the live map's "More stats" can count generated itineraries: 24 hours or 7 days. */
     private const ITINERARY_STATS_HOURS = [24, 168];
+
+    /**
+     * Seconds the live map's answers are shared between everyone viewing it. The flights only change every 15
+     * seconds (RecordVatsimFlights) and the map asks every 20, so each viewer would otherwise ask the database
+     * the same questions again and again.
+     */
+    private const LIVE_CACHE_SECONDS = 10;
+
+    /** The slower-moving panels: "More stats" and "Most travelled". */
+    private const SLOW_CACHE_SECONDS = 60;
 
     // The four maps are one page on one Mapbox map; each URL just opens it on that view.
     public function live()
@@ -57,24 +70,34 @@ class MapController extends Controller
         return response()->json(['type' => 'FeatureCollection', 'features' => $features]);
     }
 
-    public function liveFlights(): JsonResponse
+    public function liveFlights()
     {
         // On-ground sessions too, not just airborne ones.
+        return $this->cachedJson('flights', self::LIVE_CACHE_SECONDS, fn () => $this->buildLiveFlights());
+    }
+
+    /**
+     * Every tracked flight, with how many are on board by where they're going. Names are left to flightManifest,
+     * asked for only when someone opens a flight's passenger list.
+     */
+    private function buildLiveFlights(): array
+    {
         $sessions = FlightSession::whereIn('status', ['airborne', 'on_ground'])
             ->whereNotNull('lat')
             ->whereNotNull('lon')
-            ->with('boardedPassengers.name')
             ->get(['id', 'callsign', 'dep', 'arr', 'aircraft_icao', 'altitude', 'groundspeed', 'heading', 'lat', 'lon', 'status', 'connected_on_ground']);
+
+        $onBoard = Passenger::where('status', 'boarded')
+            ->whereIn('boarded_flight_session_id', $sessions->pluck('id'))
+            ->groupBy('boarded_flight_session_id', 'destination_icao')
+            ->get(['boarded_flight_session_id', 'destination_icao', DB::raw('count(*) as n')])
+            ->groupBy('boarded_flight_session_id');
 
         // Same FALLBACK_MAX_PAX as boarding, so the map's fill agrees with it.
         $capacityByType = AircraftType::pluck('max_pax', 'icao_type');
 
-        $features = $sessions->map(function (FlightSession $session) use ($capacityByType) {
-            $manifest = $session->boardedPassengers->map(fn (Passenger $p) => [
-                'id' => $p->id,
-                'name' => $p->name?->full_name ?? "Passenger #{$p->id}",
-                'destination' => $p->destination_icao,
-            ])->values();
+        $features = $sessions->map(function (FlightSession $session) use ($capacityByType, $onBoard) {
+            $byDestination = ($onBoard[$session->id] ?? collect())->mapWithKeys(fn ($row) => [$row->destination_icao => (int) $row->n]);
 
             return [
                 'type' => 'Feature',
@@ -93,20 +116,53 @@ class MapController extends Controller
                     'status' => $session->status,
                     'connected_on_ground' => (bool) $session->connected_on_ground,
                     'capacity' => $capacityByType[$session->aircraft_icao] ?? AircraftType::FALLBACK_MAX_PAX,
-                    'manifest_count' => $manifest->count(),
-                    'manifest_json' => json_encode($manifest),
+                    'session_id' => $session->id,
+                    'manifest_count' => $byDestination->sum(),
+                    'manifest_by_destination_json' => json_encode($byDestination->isEmpty() ? new \stdClass : $byDestination),
                 ],
             ];
         })->values();
 
-        return response()->json(['type' => 'FeatureCollection', 'features' => $features]);
+        return ['type' => 'FeatureCollection', 'features' => $features];
+    }
+
+    /**
+     * Who is on board one flight, for its passenger list.
+     */
+    public function flightManifest(FlightSession $session): JsonResponse
+    {
+        return response()->json($session->boardedPassengers()->with('name')->get(['id', 'name_id', 'destination_icao', 'boarded_flight_session_id'])
+            ->map(fn (Passenger $p) => [
+                'id' => $p->id,
+                'name' => $p->name?->full_name ?? "Passenger #{$p->id}",
+                'destination' => $p->destination_icao,
+            ])->values());
+    }
+
+    /**
+     * The JSON $build gives, kept for $seconds and shared between everyone viewing the map.
+     */
+    private function cachedJson(string $key, int $seconds, Closure $build): Response
+    {
+        $json = Cache::store(config('passengers.live_map_cache_store'))->remember("live-map:{$key}", $seconds, function () use ($build) {
+            $data = $build();
+
+            return $data instanceof JsonResponse ? $data->getContent() : json_encode($data);
+        });
+
+        return response($json, 200, ['Content-Type' => 'application/json']);
     }
 
     /**
      * Live departures and arrivals per airport, plus airports with only
      * waiting passengers.
      */
-    public function liveAirports(): JsonResponse
+    public function liveAirports()
+    {
+        return $this->cachedJson('airports', self::LIVE_CACHE_SECONDS, fn () => $this->buildLiveAirports());
+    }
+
+    private function buildLiveAirports(): JsonResponse
     {
         $depCounts = FlightSession::whereNotNull('dep')->select('dep', DB::raw('count(*) as cnt'))->groupBy('dep')->pluck('cnt', 'dep');
         $arrCounts = FlightSession::whereNotNull('arr')->select('arr', DB::raw('count(*) as cnt'))->groupBy('arr')->pluck('cnt', 'arr');
@@ -118,31 +174,38 @@ class MapController extends Controller
     /**
      * "More stats": passengers generated in the last ?hours (24 or 168), by where they are now.
      */
-    public function liveItineraryStats(Request $request): JsonResponse
+    public function liveItineraryStats(Request $request)
     {
         $hours = in_array((int) $request->query('hours'), self::ITINERARY_STATS_HOURS, true) ? (int) $request->query('hours') : self::ITINERARY_STATS_HOURS[0];
-        $since = now()->subHours($hours);
-        $flown = DB::table('passenger_flight_history')->select('passenger_id')->distinct();
 
-        $row = DB::table('passengers as p')
-            ->leftJoinSub($flown, 'h', 'h.passenger_id', '=', 'p.id')
-            ->where('p.generated_at', '>=', $since)
-            ->selectRaw('count(*) as generated')
-            ->selectRaw("sum(case when p.status = 'completed' then 1 else 0 end) as completed")
-            ->selectRaw("sum(case when p.status = 'waiting' and h.passenger_id is not null then 1 else 0 end) as at_stop")
-            ->selectRaw("sum(case when p.status = 'boarded' then 1 else 0 end) as on_flight")
-            ->selectRaw("sum(case when p.status = 'waiting' and h.passenger_id is null then 1 else 0 end) as not_started")
-            ->selectRaw("sum(case when p.status = 'stranded' then 1 else 0 end) as stranded")
-            ->selectRaw("sum(case when p.status = 'cancelled' then 1 else 0 end) as cancelled")
-            ->first();
+        return $this->cachedJson("itinerary-stats:{$hours}", self::SLOW_CACHE_SECONDS, function () use ($hours) {
+            // Only waiting passengers need telling apart by whether they've flown: a check per row, not the whole history
+            $hasFlown = 'exists (select 1 from passenger_flight_history h where h.passenger_id = p.id)';
 
-        return response()->json(['hours' => $hours] + array_map('intval', (array) $row));
+            $row = DB::table('passengers as p')
+                ->where('p.generated_at', '>=', now()->subHours($hours))
+                ->selectRaw('count(*) as generated')
+                ->selectRaw("sum(case when p.status = 'completed' then 1 else 0 end) as completed")
+                ->selectRaw("sum(case when p.status = 'waiting' and {$hasFlown} then 1 else 0 end) as at_stop")
+                ->selectRaw("sum(case when p.status = 'boarded' then 1 else 0 end) as on_flight")
+                ->selectRaw("sum(case when p.status = 'waiting' and not {$hasFlown} then 1 else 0 end) as not_started")
+                ->selectRaw("sum(case when p.status = 'stranded' then 1 else 0 end) as stranded")
+                ->selectRaw("sum(case when p.status = 'cancelled' then 1 else 0 end) as cancelled")
+                ->first();
+
+            return ['hours' => $hours] + array_map('intval', (array) $row);
+        });
     }
 
     /**
      * Waiting passengers per airport, by destination; live.js merges it onto the airports.
      */
-    public function livePassengers(): JsonResponse
+    public function livePassengers()
+    {
+        return $this->cachedJson('passengers', self::LIVE_CACHE_SECONDS, fn () => $this->buildLivePassengers());
+    }
+
+    private function buildLivePassengers(): JsonResponse
     {
         $rows = Passenger::where('status', 'waiting')
             ->select('current_icao', 'destination_icao', DB::raw('count(*) as cnt'), DB::raw('sum(case when vatsim_event_id is null then 0 else 1 end) as event_cnt'))
@@ -176,7 +239,12 @@ class MapController extends Controller
      * The live map's Events section: each VATSIM event from a day before it starts until its unflown passengers are
      * cancelled, with every trip's passengers by how they've got on - what's left to fly at a glance.
      */
-    public function liveEvents(): JsonResponse
+    public function liveEvents()
+    {
+        return $this->cachedJson('events', self::LIVE_CACHE_SECONDS, fn () => $this->buildLiveEvents());
+    }
+
+    private function buildLiveEvents(): JsonResponse
     {
         $now = now();
         $events = VatsimEvent::whereNull('cancelled_at')
@@ -190,7 +258,11 @@ class MapController extends Controller
         }
 
         // A trip is its passengers' first departure: where they wait until they fly, then their first leg's dep
-        $firstDep = DB::table('passenger_flight_history')->select('passenger_id', DB::raw('min(dep) as dep'))->groupBy('passenger_id');
+        $firstDep = DB::table('passenger_flight_history as fh')
+            ->join('passengers as ep', 'ep.id', '=', 'fh.passenger_id')
+            ->whereIn('ep.vatsim_event_id', $events->pluck('id'))
+            ->select('fh.passenger_id', DB::raw('min(fh.dep) as dep'))
+            ->groupBy('fh.passenger_id');
         $counts = DB::table('passengers as p')
             ->leftJoinSub($firstDep, 'h', 'h.passenger_id', '=', 'p.id')
             ->whereIn('p.vatsim_event_id', $events->pluck('id'))
@@ -249,23 +321,30 @@ class MapController extends Controller
     /**
      * "Most travelled": the 50 active passengers who have taken the most flights.
      */
-    public function liveMostTravelled(): JsonResponse
+    public function liveMostTravelled()
     {
-        $passengers = Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)
-            ->withCount('history')
-            ->having('history_count', '>', 0)
-            ->orderByDesc('history_count')
-            ->with('name')
-            ->limit(50)
-            ->get();
+        return $this->cachedJson('most-travelled', self::SLOW_CACHE_SECONDS, function () {
+            // Counted from the flights flown, then the 50 named: not a count for every active passenger
+            $top = DB::table('passenger_flight_history as h')
+                ->join('passengers as p', 'p.id', '=', 'h.passenger_id')
+                ->whereNotIn('p.status', Passenger::ENDED_STATUSES)
+                ->groupBy('h.passenger_id')
+                ->orderByDesc('flights')
+                ->orderBy('h.passenger_id')
+                ->limit(50)
+                ->get(['h.passenger_id', DB::raw('count(*) as flights')])
+                ->pluck('flights', 'passenger_id');
 
-        return response()->json($passengers->map(fn (Passenger $p) => [
-            'id' => $p->id,
-            'name' => $p->name?->full_name ?? "Passenger #{$p->id}",
-            'flights' => $p->history_count,
-            'destination' => $p->destination_icao,
-            'status' => $p->status,
-        ]));
+            $passengers = Passenger::with('name')->whereIn('id', $top->keys())->get()->keyBy('id');
+
+            return $top->map(fn ($flights, $id) => [
+                'id' => (int) $id,
+                'name' => $passengers->get($id)?->name?->full_name ?? "Passenger #{$id}",
+                'flights' => (int) $flights,
+                'destination' => $passengers->get($id)?->destination_icao,
+                'status' => $passengers->get($id)?->status,
+            ])->values();
+        });
     }
 
     /**

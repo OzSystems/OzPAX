@@ -26,6 +26,7 @@ class CountPageVisit
         'dashboard' => 'Dashboard',
         'my-stats' => 'My stats',
         'plan-flight' => 'Plan a flight',
+        'stats' => 'Network stats',
     ];
 
     private const COOKIE_MINUTES = 60;
