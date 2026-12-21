@@ -258,11 +258,15 @@ class MapController extends Controller
         }
 
         // A trip is its passengers' first departure: where they wait until they fly, then their first leg's dep
-        $firstDep = DB::table('passenger_flight_history as fh')
+        // Their first leg is their lowest history id (legs are recorded as they land)
+        $firstLegIds = DB::table('passenger_flight_history as fh')
             ->join('passengers as ep', 'ep.id', '=', 'fh.passenger_id')
             ->whereIn('ep.vatsim_event_id', $events->pluck('id'))
-            ->select('fh.passenger_id', DB::raw('min(fh.dep) as dep'))
+            ->select(DB::raw('min(fh.id) as id'))
             ->groupBy('fh.passenger_id');
+        $firstDep = DB::table('passenger_flight_history as first')
+            ->joinSub($firstLegIds, 'fl', 'fl.id', '=', 'first.id')
+            ->select('first.passenger_id', 'first.dep');
         $counts = DB::table('passengers as p')
             ->leftJoinSub($firstDep, 'h', 'h.passenger_id', '=', 'p.id')
             ->whereIn('p.vatsim_event_id', $events->pluck('id'))

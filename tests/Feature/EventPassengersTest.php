@@ -322,6 +322,67 @@ class EventPassengersTest extends TestCase
         $this->assertStringContainsString('Milk Run Monday: made', ActivityLog::where('source', 'GenerateEventPassengers')->latest('id')->value('message'));
     }
 
+    public function test_a_one_airport_events_trips_hold_when_traffic_shifts_and_follow_new_targets(): void
+    {
+        config(['passengers.min_direct_flights' => 5, 'passengers.events.single_airport_routes' => 1]);
+        $this->flights('YSSY', 'YMML', 20);
+        $sydneySaturday = ['id' => 77, 'type' => 'Event', 'name' => 'Sydney Saturday', 'organisers' => [['division' => 'PAC']],
+            'airports' => [['icao' => 'YSSY']], 'routes' => [], 'start_time' => '2026-12-21T07:00:00Z', 'end_time' => '2026-12-21T10:00:00Z'];
+        $this->fakeFeed([$sydneySaturday]);
+
+        Carbon::setTestNow('2026-12-21 03:23:00');
+        $this->runJob();
+        $this->assertSame(['YSSY>YMML'], $this->pairs(VatsimEvent::find(77)->trips));
+        $made = Passenger::where('vatsim_event_id', 77)->where('status', 'waiting')->count();
+        $this->assertGreaterThan(0, $made);
+
+        // YBBN overtakes YMML as Sydney's busiest route, and the targets are raised
+        $this->flights('YSSY', 'YBBN', 40);
+        config(['passengers.events.trip_target_by_tier' => [1 => 60, 2 => 40, 3 => 24, 4 => 12, 5 => 12]]);
+        Cache::store('file')->flush();
+        Carbon::setTestNow('2026-12-21 04:23:00');
+        $this->runJob();
+
+        $event = VatsimEvent::find(77);
+        $this->assertSame(['YSSY>YMML'], $this->pairs($event->trips), 'the same trips');
+        $this->assertSame(60, $event->trips[0]['target'], 'on the new target');
+        $this->assertSame(0, Passenger::where('vatsim_event_id', 77)->where('status', 'cancelled')->count());
+    }
+
+    public function test_an_event_called_off_and_listed_again_fills_up_again(): void
+    {
+        Carbon::setTestNow('2026-12-21 06:23:00');
+        $this->fakeFeed([$this->milkRun()]);
+        $this->runJob();
+        $full = Passenger::where('vatsim_event_id', 22063)->count();
+
+        Http::swap(new Factory);
+        $this->fakeFeed([['id' => 999] + $this->milkRun()]);
+        $this->runJob();
+        $this->assertSame($full, Passenger::where('vatsim_event_id', 22063)->where('status', 'cancelled')->count());
+
+        Http::swap(new Factory);
+        $this->fakeFeed([$this->milkRun()]);
+        $this->runJob();
+
+        $this->assertNull(VatsimEvent::find(22063)->cancelled_at);
+        $this->assertSame($full, Passenger::where('vatsim_event_id', 22063)->where('status', 'waiting')->count());
+    }
+
+    public function test_the_live_map_counts_a_passenger_under_the_trip_their_first_flight_started(): void
+    {
+        $event = $this->event();
+        $p = $this->eventPassenger($event, 'YMML');
+        // Landed at YSCB on the way (a diversion), then on to YMML: two legs, the first from YSSY
+        PassengerFlightHistory::create(['passenger_id' => $p->id, 'callsign' => 'QFA1', 'dep' => 'YSSY', 'arr' => 'YSCB', 'departed_at' => now(), 'landed_at' => now()]);
+        PassengerFlightHistory::create(['passenger_id' => $p->id, 'callsign' => 'QFA2', 'dep' => 'YSCB', 'arr' => 'YMML', 'departed_at' => now(), 'landed_at' => now()]);
+        $p->update(['status' => 'completed', 'current_icao' => 'YMML']);
+
+        $trip = collect($this->getJson('/flights/live/events')->assertOk()->json('events.0.trips'))->firstWhere('arr', 'YMML');
+
+        $this->assertSame(1, $trip['completed']);
+    }
+
     // --- helpers ---
 
     /** @return array<int, array{dep: string, arr: string, route: ?string, target: int}> */

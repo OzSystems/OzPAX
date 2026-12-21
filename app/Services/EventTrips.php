@@ -71,8 +71,6 @@ class EventTrips
             }
         }
 
-        $scale = max(0.5, min(2.0, $start->diffInMinutes($end, true) / 180));
-        $targets = config('passengers.events.trip_target_by_tier');
         $trips = [];
 
         foreach ($pairs as [$dep, $arr, $route]) {
@@ -83,17 +81,25 @@ class EventTrips
                 continue;
             }
 
-            $quieter = max($this->airport($dep)?->tier ?? 5, $this->airport($arr)?->tier ?? 5);
-
             $trips["{$dep}|{$arr}"] = [
                 'dep' => $dep,
                 'arr' => $arr,
                 'route' => $route !== null ? mb_substr(trim($route), 0, 500) : null,
-                'target' => (int) round(($targets[$quieter] ?? end($targets)) * $scale),
+                'target' => $this->target($dep, $arr, $start, $end),
             ];
         }
 
         return array_values($trips);
+    }
+
+    /** Passengers for one trip: by the quieter airport's tier, scaled by the event's length (half to double a 3-hour event). */
+    public function target(string $dep, string $arr, Carbon $start, Carbon $end): int
+    {
+        $targets = config('passengers.events.trip_target_by_tier');
+        $quieter = max($this->airport($dep)?->tier ?? 5, $this->airport($arr)?->tier ?? 5);
+        $scale = max(0.5, min(2.0, $start->diffInMinutes($end, true) / 180));
+
+        return (int) round(($targets[$quieter] ?? end($targets)) * $scale);
     }
 
     /** @return array<int, array{0: string, 1: string, 2: null}> */

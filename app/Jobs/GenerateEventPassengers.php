@@ -12,6 +12,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -149,6 +150,16 @@ class GenerateEventPassengers implements ShouldQueue
                 $result['moved'][] = $item['name'];
             }
 
+            $relisted = $event?->cancelled_at !== null;
+
+            // Which trips: worked out again only when the event's airports or routes change, never from the hour's
+            // traffic alone (a one-airport event's busiest routes, a big event's busiest airport) - a trip that
+            // dropped out would cancel its passengers. The targets follow the current settings.
+            $listed = ['airports' => array_map(fn ($icao) => ['icao' => $icao], $airports), 'routes' => $routes];
+            $trips = $event !== null && $event->airports === $listed['airports'] && $event->routes === $listed['routes'] && $event->trips !== []
+                ? array_map(fn (array $t) => ['target' => $tripsFor->target($t['dep'], $t['arr'], $start, $end)] + $t, $event->trips)
+                : $tripsFor->for($airports, $routes, $start, $end);
+
             $event ??= new VatsimEvent(['id' => $item['id']]);
             $event->fill([
                 'name' => mb_substr((string) $item['name'], 0, 255),
@@ -159,11 +170,12 @@ class GenerateEventPassengers implements ShouldQueue
                 'end_at' => $end,
                 'airports' => array_map(fn ($icao) => ['icao' => $icao], $airports),
                 'routes' => $routes,
-                'trips' => $tripsFor->for($airports, $routes, $start, $end),
+                'trips' => $trips,
                 'cancelled_at' => null,
                 'synced_at' => $now,
             ]);
-            $event->generated ??= [];
+            // Called off and listed again: the passengers it had were cancelled, so it fills up again from nothing
+            $event->generated = $relisted ? [] : ($event->generated ?? []);
             $event->save();
 
             // Moved: those already made keep their trip, on the new times
@@ -219,9 +231,16 @@ class GenerateEventPassengers implements ShouldQueue
         $count = 0;
 
         foreach (array_chunk($ids, 1000) as $chunk) {
-            // Still waiting: anyone who boarded since keeps their flight
-            $count += Passenger::whereIn('id', $chunk)->where('status', 'waiting')->update(['status' => 'cancelled']);
-            PassengerEvent::record($chunk, PassengerEvent::CANCELLED, null, $why);
+            // Only those still waiting: anyone seated since keeps their flight, and their history doesn't say cancelled
+            $cancelled = DB::transaction(function () use ($chunk) {
+                $still = Passenger::whereIn('id', $chunk)->where('status', 'waiting')->lockForUpdate()->pluck('id')->all();
+                Passenger::whereIn('id', $still)->update(['status' => 'cancelled']);
+
+                return $still;
+            });
+
+            PassengerEvent::record($cancelled, PassengerEvent::CANCELLED, null, $why);
+            $count += count($cancelled);
         }
 
         return $count;
