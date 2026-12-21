@@ -102,6 +102,7 @@
             $reasonText = [
                 'holds_for_direct' => 'Holding out for a direct flight',
                 'out_of_flights' => 'Out of flights - only a direct flight will do',
+                'event_direct_only' => 'Event passengers - only a flight straight there will do',
                 'no_connection' => 'No flight here can be a connection',
                 'no_flights' => 'Nothing else on the ground',
                 'chose_other' => 'Chose another flight on the ground',

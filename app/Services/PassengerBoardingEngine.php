@@ -12,6 +12,7 @@ use App\Models\Passenger;
 use App\Models\PassengerEvent;
 use App\Models\PassengerFlightHistory;
 use App\Support\GreatCircle;
+use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -75,7 +76,8 @@ class PassengerBoardingEngine
         InternationalDestinationRouter $router,
         array $airportRecords
     ): void {
-        $waiting = Passenger::where('status', 'waiting')->where('current_icao', $reroutedDep)->get();
+        // Event passengers only inside their event's boarding window
+        $waiting = Passenger::where('status', 'waiting')->where('current_icao', $reroutedDep)->boardableNow()->get();
         $maxPax = AircraftType::where('icao_type', $session->aircraft_icao)->value('max_pax')
             ?? AircraftType::FALLBACK_MAX_PAX;
 
@@ -103,9 +105,12 @@ class PassengerBoardingEngine
 
             foreach ($waiting as $passenger) {
                 $legs = (int) ($legsTakenByPassenger[$passenger->id] ?? 0);
-                $key = $passenger->destination_icao.'|'.$legs;
+                $isEvent = $passenger->vatsim_event_id !== null;
+                $key = $passenger->destination_icao.'|'.$legs.($isEvent ? '|event' : '');
 
-                $groups[$key] ??= $this->decideGroup($reroutedDep, $passenger->destination_icao, $legs, $candidates, $airports, $session->id);
+                $groups[$key] ??= $isEvent
+                    ? $this->decideEventGroup($passenger->destination_icao, $legs, $candidates, $session->id)
+                    : $this->decideGroup($reroutedDep, $passenger->destination_icao, $legs, $candidates, $airports, $session->id);
                 $groups[$key]['count']++;
 
                 if ($groups[$key]['outcome'] === 'this') {
@@ -122,7 +127,13 @@ class PassengerBoardingEngine
         );
         $connections = $connections->values();
 
-        $selected = $this->fillSeats($terminusMatches->merge($longWaits)->values(), $maxPax);
+        $first = $terminusMatches->merge($longWaits)->values();
+
+        // Event passengers rank with everyone going straight to where this flight lands: whoever has waited
+        // longest gets on first, so regular passengers already waiting go before an event's later crowd.
+        $selected = $first->contains(fn (Passenger $p) => $p->vatsim_event_id !== null)
+            ? $first->sortBy(fn (Passenger $p) => [$p->last_movement_at?->getTimestamp() ?? 0, $p->id])->take($maxPax)->values()
+            : $this->fillSeats($first, $maxPax);
         $remainingSeats = $maxPax - $selected->count();
 
         if ($remainingSeats > 0) {
@@ -136,7 +147,7 @@ class PassengerBoardingEngine
                 'status' => 'boarded',
                 'boarded_flight_session_id' => $session->id,
                 'last_movement_at' => $now,
-                'expires_at' => $now->copy()->addDays(config('passengers.expiry_days')),
+                'expires_at' => $this->expiryUnlessEvent($now),
             ]);
         }
 
@@ -254,7 +265,7 @@ class PassengerBoardingEngine
      * Who would board one flight $dep -> $arr if it were the only one boarding at $dep now, by the same rules as
      * a real boarding lock - for the flight planner. Seats are not applied.
      *
-     * @param  iterable<array{dest: string, legs: int, count: int}>  $groups  waiting passengers at $dep
+     * @param  iterable<array{dest: string, legs: int, count: int, event?: bool}>  $groups  waiting passengers at $dep (event ones only fly direct)
      * @param  Collection<string, Airport>  $airports  $dep, $arr and every group's destination
      * @param  array<string, mixed>  $international  InternationalDestination icaos as keys
      * @return array{direct: int, connecting: int, vias: array<string, int>}
@@ -277,7 +288,7 @@ class PassengerBoardingEngine
                 continue;
             }
 
-            if (! $connectable) {
+            if (! $connectable || ! empty($group['event'])) {
                 continue;
             }
 
@@ -448,6 +459,44 @@ class PassengerBoardingEngine
         return $group($pick, 'connection', "Connects via {$pick['arr']} on {$pick['callsign']}, then {$then}: {$bestPercent}% likely to get there, counting every way on from {$pick['arr']}{$tieNote}.", false, $scores);
     }
 
+    /**
+     * Event passengers fly straight to their destination or not at all: no connections.
+     *
+     * @param  array<int, array{session_id: int, callsign: string, arr: string, this: bool}>  $candidates
+     * @return array<string, mixed> a BoardingDecision group
+     */
+    private function decideEventGroup(string $destination, int $legs, array $candidates, int $thisSessionId): array
+    {
+        $pick = collect($candidates)->first(fn (array $c) => $c['arr'] === $destination);
+
+        return [
+            'dest' => $destination,
+            'legs' => $legs,
+            'count' => 0,
+            'event' => true,
+            'outcome' => $pick === null ? 'none' : ($pick['session_id'] === $thisSessionId ? 'this' : 'other'),
+            'pick' => $pick['session_id'] ?? null,
+            'pick_callsign' => $pick['callsign'] ?? null,
+            'pick_arr' => $pick['arr'] ?? null,
+            'terminus' => $pick !== null,
+            'reason' => $pick === null ? 'event_direct_only' : 'direct',
+            'detail' => $pick === null
+                ? "Event passengers, so only a flight straight to {$destination} will do."
+                : "Event passengers: {$pick['callsign']} flies straight to {$destination}.",
+            'scores' => [],
+        ];
+    }
+
+    /**
+     * A new expiry of expiry_days from now, except for an event passenger, whose expiry is their event's end.
+     */
+    private function expiryUnlessEvent(Carbon $now): Expression
+    {
+        $grammar = DB::connection()->getQueryGrammar();
+
+        return DB::raw('case when vatsim_event_id is null then '.$grammar->quoteString($now->copy()->addDays(config('passengers.expiry_days'))->format('Y-m-d H:i:s')).' else expires_at end');
+    }
+
     /** @param  array<int, array{arr: string, connect: ?string}>  $candidates */
     private function describeUnconnectable(array $candidates): string
     {
@@ -582,7 +631,8 @@ class PassengerBoardingEngine
                 'boarded_flight_session_id' => null,
                 'status' => $reachedDestination ? 'completed' : 'waiting',
                 'last_movement_at' => $now,
-                'expires_at' => $expiresAt,
+                // An event passenger keeps their event's end
+                'expires_at' => $passenger->vatsim_event_id === null ? $expiresAt : $passenger->expires_at,
             ]);
 
         }
@@ -607,7 +657,7 @@ class PassengerBoardingEngine
             'current_icao' => DB::raw('origin_icao'),
             'boarded_flight_session_id' => null,
             'last_movement_at' => $now,
-            'expires_at' => $now->copy()->addDays(config('passengers.expiry_days')),
+            'expires_at' => $this->expiryUnlessEvent($now),
         ]);
 
         PassengerEvent::record($ids, PassengerEvent::RETURNED, null, $why ?? "{$session->callsign} disconnected before landing, so back on the ground where they boarded.");
@@ -634,7 +684,7 @@ class PassengerBoardingEngine
             'current_icao' => DB::raw('origin_icao'),
             'boarded_flight_session_id' => null,
             'last_movement_at' => $now,
-            'expires_at' => $now->copy()->addDays(config('passengers.expiry_days')),
+            'expires_at' => $this->expiryUnlessEvent($now),
         ]);
 
         PassengerEvent::record($ids, PassengerEvent::RETURNED, null, 'Their flight was no longer being tracked, so back on the ground where they boarded.');

@@ -235,6 +235,8 @@ class ItineraryViability
             ->leftJoinSub($legs, 'h', 'h.passenger_id', '=', 'p.id')
             ->leftJoin('flight_sessions as s', 's.id', '=', 'p.boarded_flight_session_id')
             ->whereIn('p.status', ['waiting', 'boarded'])
+            // Event passengers (GenerateEventPassengers) fly event routes, which need no history
+            ->whereNull('p.vatsim_event_id')
             ->groupBy('p.status', 'p.current_icao', 'p.destination_icao', 's.arr', DB::raw('coalesce(h.legs, 0)'))
             ->select('p.status', 'p.current_icao', 'p.destination_icao', 's.arr as flight_arr')
             ->selectRaw('coalesce(h.legs, 0) as legs')

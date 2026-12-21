@@ -2,9 +2,11 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 class Passenger extends Model
 {
@@ -21,6 +23,8 @@ class Passenger extends Model
         'current_icao',
         'status',
         'boarded_flight_session_id',
+        'vatsim_event_id',
+        'boardable_from',
         'generated_at',
         'last_movement_at',
         'expires_at',
@@ -30,6 +34,7 @@ class Passenger extends Model
         'generated_at' => 'datetime',
         'last_movement_at' => 'datetime',
         'expires_at' => 'datetime',
+        'boardable_from' => 'datetime',
     ];
 
     public function name(): BelongsTo
@@ -40,6 +45,24 @@ class Passenger extends Model
     public function boardedSession(): BelongsTo
     {
         return $this->belongsTo(FlightSession::class, 'boarded_flight_session_id');
+    }
+
+    public function vatsimEvent(): BelongsTo
+    {
+        return $this->belongsTo(VatsimEvent::class);
+    }
+
+    /**
+     * Waiting passengers who may board now: everyone but event passengers outside their event's boarding window.
+     *
+     * @param  Builder<Passenger>  $query
+     */
+    public function scopeBoardableNow($query, ?Carbon $now = null): void
+    {
+        $now ??= now();
+
+        $query->where(fn ($q) => $q->whereNull('vatsim_event_id')
+            ->orWhere(fn ($q) => $q->where('boardable_from', '<=', $now)->where('expires_at', '>', $now)));
     }
 
     public function history(): HasMany

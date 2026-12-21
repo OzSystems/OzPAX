@@ -112,23 +112,27 @@ class FlightPlanner
     }
 
     /**
-     * Waiting passengers by airport, then by destination and flights already taken - boarding decides each such
-     * group as one.
+     * Waiting passengers who can board now, by airport, then by destination, flights already taken and whether
+     * they're event passengers - boarding decides each such group as one.
      *
-     * @return Collection<string, Collection<int, array{dest: string, legs: int, count: int}>>
+     * @return Collection<string, Collection<int, array{dest: string, legs: int, count: int, event: bool}>>
      */
     private function waitingGroups(?string $dep): Collection
     {
         $legs = DB::table('passenger_flight_history')->select('passenger_id', DB::raw('count(*) as legs'))->groupBy('passenger_id');
 
+        $now = now();
+        $isEvent = DB::raw('case when vatsim_event_id is null then 0 else 1 end');
+
         return DB::table('passengers')
             ->leftJoinSub($legs, 'h', 'h.passenger_id', '=', 'passengers.id')
             ->where('status', 'waiting')
+            ->where(fn ($q) => $q->whereNull('vatsim_event_id')->orWhere(fn ($q) => $q->where('boardable_from', '<=', $now)->where('expires_at', '>', $now)))
             ->when($dep !== null, fn ($q) => $q->where('current_icao', $dep))
-            ->groupBy('current_icao', 'destination_icao', DB::raw('coalesce(h.legs, 0)'))
-            ->get(['current_icao', 'destination_icao', DB::raw('coalesce(h.legs, 0) as legs'), DB::raw('count(*) as n')])
+            ->groupBy('current_icao', 'destination_icao', DB::raw('coalesce(h.legs, 0)'), $isEvent)
+            ->get(['current_icao', 'destination_icao', DB::raw('coalesce(h.legs, 0) as legs'), DB::raw('case when vatsim_event_id is null then 0 else 1 end as is_event'), DB::raw('count(*) as n')])
             ->groupBy('current_icao')
-            ->map(fn (Collection $rows) => $rows->map(fn ($r) => ['dest' => $r->destination_icao, 'legs' => (int) $r->legs, 'count' => (int) $r->n])->values());
+            ->map(fn (Collection $rows) => $rows->map(fn ($r) => ['dest' => $r->destination_icao, 'legs' => (int) $r->legs, 'count' => (int) $r->n, 'event' => (bool) $r->is_event])->values());
     }
 
     /** @param  Collection<string, Airport>  $airports */

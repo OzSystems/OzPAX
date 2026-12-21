@@ -116,6 +116,27 @@ return [
     // Days the console's activity page keeps what jobs and admin buttons reported.
     'activity_log_days' => 90,
 
+    // Passengers for VATSIM events in the division (GenerateEventPassengers, hourly at :23).
+    'events' => [
+        'division' => 'PAC',
+        // Passengers start appearing this long before the start, topped up each hour until the start.
+        'generate_hours_before' => 6,
+        // They can board from this long before the start...
+        'board_minutes_before' => 30,
+        // ...until this long after the end, when any still on the ground are cancelled.
+        'cancel_hours_after' => 6,
+        // Passengers per direct trip (one direction) for a 3-hour event, by the quieter airport's tier. Scaled
+        // by the event's length (half to double).
+        'trip_target_by_tier' => [1 => 300, 2 => 200, 3 => 120, 4 => 50, 5 => 50],
+        // An event with no routes listed and more airports than this only gets trips to and from its busiest
+        // airport, not every pair (8 airports would be 56 trips).
+        'max_all_pairs_airports' => 6,
+        // A one-airport event: trips out to, and in from, at most this many of its busiest routes each way.
+        'single_airport_routes' => 6,
+        // Most event passengers under way at once, across every event. Separate from global_cap and tier_caps.
+        'cap' => 20000,
+    ],
+
     'name_pool' => [
         // Names to keep in the shared pool, so two travellers rarely share one.
         'target' => 100000,

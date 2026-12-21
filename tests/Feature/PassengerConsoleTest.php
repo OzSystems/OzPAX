@@ -420,6 +420,15 @@ class PassengerConsoleTest extends TestCase
             'hours' => 24, 'generated' => 5, 'completed' => 1, 'at_stop' => 1, 'on_flight' => 1,
             'not_started' => 1, 'stranded' => 1, 'cancelled' => 0,
         ]);
+
+        // Over 7 days: the one from 30 hours ago too, and one cancelled 3 days ago; 8 days ago is too long
+        $this->waitingPassenger('YPPH', 'YBAS')->update(['status' => 'cancelled', 'generated_at' => now()->subDays(3)]);
+        $this->waitingPassenger('YPPH', 'YBAS')->update(['generated_at' => now()->subDays(8)]);
+
+        $week = $this->getJson('/flights/live/itinerary-stats?hours=168')->assertOk();
+        $week->assertJson(['hours' => 168, 'generated' => 7, 'not_started' => 2, 'stranded' => 1, 'cancelled' => 1]);
+
+        $this->getJson('/flights/live/itinerary-stats?hours=5')->assertJson(['hours' => 24, 'generated' => 5]); // only 24 hours or 7 days
     }
 
     private function user(array $attributes): User

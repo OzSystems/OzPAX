@@ -24,6 +24,7 @@ class ActivityController extends Controller
     public const SCHEDULE = [
         'RecordVatsimFlights' => ['Reads the VATSIM feed', 'every 15 seconds', 2],
         'GeneratePassengerItineraries' => ['Generates passengers', 'hourly at :21', 125],
+        'GenerateEventPassengers' => ['VATSIM event passengers', 'hourly at :23', 125],
         'ExpireStrandedPassengers' => ['Strands passengers with no way on', 'hourly at :20', 125],
         'CalculateAirportTiers' => ['Recalculates airport tiers', 'hourly at :19', 125],
         'TopUpPassengerNamePool' => ['Tops up the name pool', 'hourly at :18', 125],
@@ -31,10 +32,32 @@ class ActivityController extends Controller
         'PurgeUnflownPassengers' => ['Deletes old passengers who never flew', 'daily at 03:20', 60 * 26],
     ];
 
+    /** Row colours on the log: category => [label, sources]. A source not listed here gets no colour. */
+    public const CATEGORIES = [
+        'generation' => ['Passenger generation', ['GeneratePassengerItineraries']],
+        'events' => ['VATSIM events', ['GenerateEventPassengers']],
+        'airports' => ['Airports and tiers', ['CalculateAirportTiers', 'SyncAirports', 'ReclassifyVatpacAirports']],
+        'upkeep' => ['Passenger upkeep', ['ExpireStrandedPassengers', 'PurgeUnflownPassengers', 'RecalculateFlightReroutes', 'TopUpPassengerNamePool', 'PassengersReset']],
+        'admin' => ['Admin buttons', ['Admin']],
+        'services' => ['Outside services', ['AircraftEnginesDatabaseClient', 'AirlabsClient', 'FirBoundaries', 'RandomUserNameProvider']],
+    ];
+
+    public static function categoryOf(string $source): ?string
+    {
+        foreach (self::CATEGORIES as $key => [, $sources]) {
+            if (in_array($source, $sources, true)) {
+                return $key;
+            }
+        }
+
+        return null;
+    }
+
     /** Shortcuts above the list: name => [label, filter]. */
     public const VIEWS = [
         'all' => ['Everything', []],
         'generation' => ['Passenger generation', ['source' => 'GeneratePassengerItineraries']],
+        'events' => ['VATSIM events', ['source' => 'GenerateEventPassengers']],
         'tiers' => ['Tier changes', ['source' => 'CalculateAirportTiers', 'changes' => true]],
         'problems' => ['Warnings and errors', ['problems' => true]],
         'admin' => ['Admin buttons', ['source' => 'Admin']],
@@ -53,8 +76,8 @@ class ActivityController extends Controller
         $entries = ActivityLog::query()
             ->when($filter['source'] ?? null, fn ($q, $s) => $q->where('source', $s))
             ->when($filter['problems'] ?? false, fn ($q) => $q->whereIn('level', ['warning', 'error']))
-            // Runs that changed a tier: the message says how many, the data lists them
-            ->when($filter['changes'] ?? false, fn ($q) => $q->where('message', 'like', '%tier change(s)%'))
+            // Runs that changed a tier: only those list the airports
+            ->when($filter['changes'] ?? false, fn ($q) => $q->where('data', 'like', '%"tier_changes"%'))
             ->orderByDesc('id')
             ->paginate(self::PER_PAGE)
             ->withQueryString();

@@ -26,6 +26,9 @@ class PassengerEvent extends Model
     /** Their pilot dropped off the network and came back within the grace period, so they stayed on board. */
     public const RECONNECTED = 'reconnected';
 
+    /** A VATSIM event passenger still on the ground when their event's window closed, or whose event was called off. */
+    public const CANCELLED = 'cancelled';
+
     public const UPDATED_AT = null;
 
     protected $guarded = [];

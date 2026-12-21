@@ -8,6 +8,7 @@ use App\Models\Airport;
 use App\Models\Flight;
 use App\Models\FlightSession;
 use App\Models\Passenger;
+use App\Models\VatsimEvent;
 use App\Services\FirBoundaries;
 use App\Services\PassengerOptions;
 use App\Support\Access;
@@ -19,8 +20,8 @@ use Illuminate\Support\Facades\DB;
 
 class MapController extends Controller
 {
-    /** How far back the live map's "More stats" counts generated itineraries. */
-    private const ITINERARY_STATS_HOURS = 24;
+    /** How far back the live map's "More stats" can count generated itineraries: 24 hours or 7 days. */
+    private const ITINERARY_STATS_HOURS = [24, 168];
 
     // The four maps are one page on one Mapbox map; each URL just opens it on that view.
     public function live()
@@ -115,11 +116,12 @@ class MapController extends Controller
     }
 
     /**
-     * "More stats": passengers generated in the last ITINERARY_STATS_HOURS, by where they are now.
+     * "More stats": passengers generated in the last ?hours (24 or 168), by where they are now.
      */
-    public function liveItineraryStats(): JsonResponse
+    public function liveItineraryStats(Request $request): JsonResponse
     {
-        $since = now()->subHours(self::ITINERARY_STATS_HOURS);
+        $hours = in_array((int) $request->query('hours'), self::ITINERARY_STATS_HOURS, true) ? (int) $request->query('hours') : self::ITINERARY_STATS_HOURS[0];
+        $since = now()->subHours($hours);
         $flown = DB::table('passenger_flight_history')->select('passenger_id')->distinct();
 
         $row = DB::table('passengers as p')
@@ -134,7 +136,7 @@ class MapController extends Controller
             ->selectRaw("sum(case when p.status = 'cancelled' then 1 else 0 end) as cancelled")
             ->first();
 
-        return response()->json(['hours' => self::ITINERARY_STATS_HOURS] + array_map('intval', (array) $row));
+        return response()->json(['hours' => $hours] + array_map('intval', (array) $row));
     }
 
     /**
@@ -143,7 +145,7 @@ class MapController extends Controller
     public function livePassengers(): JsonResponse
     {
         $rows = Passenger::where('status', 'waiting')
-            ->select('current_icao', 'destination_icao', DB::raw('count(*) as cnt'))
+            ->select('current_icao', 'destination_icao', DB::raw('count(*) as cnt'), DB::raw('sum(case when vatsim_event_id is null then 0 else 1 end) as event_cnt'))
             ->groupBy('current_icao', 'destination_icao')
             ->get();
 
@@ -156,7 +158,8 @@ class MapController extends Controller
             $byAirport[$row->current_icao]['byDestination'][] = [
                 'icao' => $row->destination_icao,
                 'tier' => $tierByIcao[$row->destination_icao] ?? null,
-                'count' => $row->cnt,
+                'count' => (int) $row->cnt,
+                'event' => (int) $row->event_cnt,
             ];
         }
 
@@ -167,6 +170,80 @@ class MapController extends Controller
         ]))->values();
 
         return response()->json(['type' => 'FeatureCollection', 'features' => $features]);
+    }
+
+    /**
+     * The live map's Events section: each VATSIM event from a day before it starts until its unflown passengers are
+     * cancelled, with every trip's passengers by how they've got on - what's left to fly at a glance.
+     */
+    public function liveEvents(): JsonResponse
+    {
+        $now = now();
+        $events = VatsimEvent::whereNull('cancelled_at')
+            ->where('start_at', '<=', $now->copy()->addDay())
+            ->where('end_at', '>', $now->copy()->subHours((int) config('passengers.events.cancel_hours_after')))
+            ->orderBy('start_at')
+            ->get();
+
+        if ($events->isEmpty()) {
+            return response()->json(['events' => []]);
+        }
+
+        // A trip is its passengers' first departure: where they wait until they fly, then their first leg's dep
+        $firstDep = DB::table('passenger_flight_history')->select('passenger_id', DB::raw('min(dep) as dep'))->groupBy('passenger_id');
+        $counts = DB::table('passengers as p')
+            ->leftJoinSub($firstDep, 'h', 'h.passenger_id', '=', 'p.id')
+            ->whereIn('p.vatsim_event_id', $events->pluck('id'))
+            ->groupBy('p.vatsim_event_id', DB::raw('coalesce(h.dep, p.current_icao)'), 'p.destination_icao', 'p.status')
+            ->get(['p.vatsim_event_id', DB::raw('coalesce(h.dep, p.current_icao) as dep'), 'p.destination_icao', 'p.status', DB::raw('count(*) as n')])
+            ->groupBy('vatsim_event_id');
+
+        return response()->json(['events' => $events->map(function (VatsimEvent $event) use ($counts, $now) {
+            $byTrip = [];
+
+            foreach ($counts[$event->id] ?? [] as $row) {
+                $byTrip[$row->dep.'|'.$row->destination_icao][$row->status] = (int) $row->n;
+            }
+
+            $trips = collect($event->trips)->map(function (array $trip) use ($byTrip, $event) {
+                $c = $byTrip[$trip['dep'].'|'.$trip['arr']] ?? [];
+
+                return [
+                    'dep' => $trip['dep'],
+                    'arr' => $trip['arr'],
+                    'route' => $trip['route'],
+                    'target' => $trip['target'],
+                    'generated' => (int) ($event->generated[$trip['dep'].'|'.$trip['arr']] ?? 0),
+                    'waiting' => $c['waiting'] ?? 0,
+                    'boarded' => $c['boarded'] ?? 0,
+                    'completed' => $c['completed'] ?? 0,
+                    'cancelled' => ($c['cancelled'] ?? 0) + ($c['stranded'] ?? 0),
+                ];
+            })->sortByDesc('waiting')->values();
+
+            $sum = fn (string $key) => $trips->sum($key);
+
+            return [
+                'id' => $event->id,
+                'name' => $event->name,
+                'link' => $event->link,
+                'phase' => $event->phase($now),
+                'generate_from' => $event->generateFrom()->toIso8601ZuluString(),
+                'boardable_from' => $event->boardableFrom()->toIso8601ZuluString(),
+                'start_at' => $event->start_at->toIso8601ZuluString(),
+                'end_at' => $event->end_at->toIso8601ZuluString(),
+                'cancels_at' => $event->cancelsAt()->toIso8601ZuluString(),
+                'totals' => [
+                    'target' => $sum('target'),
+                    'generated' => $sum('generated'),
+                    'waiting' => $sum('waiting'),
+                    'boarded' => $sum('boarded'),
+                    'completed' => $sum('completed'),
+                    'cancelled' => $sum('cancelled'),
+                ],
+                'trips' => $trips,
+            ];
+        })->values()]);
     }
 
     /**

@@ -57,7 +57,6 @@ class CalculateAirportTiers implements ShouldQueue
         $icaos = $depCounts->keys()->merge($arrCounts->keys())->merge(self::TIER_1_ICAOS)->map(fn ($icao) => (string) $icao)->unique()->values();
 
         $now = Carbon::now();
-        $tierCounts = array_fill(1, 5, 0);
         $changes = [];
 
         foreach (Airport::whereIn('icao', $icaos)->get() as $airport) {
@@ -74,32 +73,41 @@ class CalculateAirportTiers implements ShouldQueue
                 'tier_calculated_at' => $now,
             ]);
 
-            $tierCounts[$tier]++;
         }
 
-        // No movements in the window: bottom tier.
+        // Airports that went quiet (no movements in the window): bottom tier, movements back to 0
         $stale = Airport::whereNotIn('icao', $icaos)
             ->where(fn ($q) => $q->where('movements_8w', '!=', 0)->orWhere('tier', '!=', 5));
-        $staleCount = $stale->count();
+        $wentQuiet = $stale->count();
 
         foreach ((clone $stale)->where('tier', '!=', 5)->get(['icao', 'name', 'tier']) as $airport) {
             $changes[] = ['icao' => $airport->icao, 'name' => $airport->name, 'from' => $airport->tier, 'to' => 5, 'movements' => 0];
         }
 
         $stale->update(['movements_8w' => 0, 'tier' => 5, 'tier_calculated_at' => $now]);
-        $tierCounts[5] += $staleCount;
+
+        // Every airport, as each tier stands now
+        $tierCounts = array_replace(array_fill(1, 5, 0), Airport::whereNotNull('tier')->groupBy('tier')->selectRaw('tier, count(*) as n')->pluck('n', 'tier')->map(fn ($n) => (int) $n)->all());
 
         // Up to the busiest tiers first, then the busiest airports
         usort($changes, fn (array $a, array $b) => [$a['to'], $b['movements']] <=> [$b['to'], $a['movements']]);
         $up = count(array_filter($changes, fn (array $c) => $c['from'] !== null && $c['to'] < $c['from']));
+        $new = count(array_filter($changes, fn (array $c) => $c['from'] === null));
+        $down = count($changes) - $up - $new;
+        $quietAlreadyBottom = $wentQuiet - count(array_filter($changes, fn (array $c) => $c['movements'] === 0 && $c['to'] === 5 && $c['from'] !== 5));
 
         ActivityLog::record('CalculateAirportTiers', sprintf(
-            '%d airports had movements in the trailing %d weeks, %d reset to tier 5 - tier counts %s. %s',
+            '%d airports had movements in the last %d weeks; %d went quiet (no movements%s). Airports by tier: %s. %s',
             $icaos->count(),
             self::WINDOW_WEEKS,
-            $staleCount,
-            json_encode($tierCounts),
-            $changes === [] ? 'No tier changes.' : count($changes).' tier change(s): '.$up.' up, '.(count($changes) - $up).' down or new.'
+            $wentQuiet,
+            match (true) {
+                $wentQuiet === 0 => '', $quietAlreadyBottom === $wentQuiet => ', already tier 5', $quietAlreadyBottom === 0 => ', dropped to tier 5', default => ", {$quietAlreadyBottom} already tier 5"
+            },
+            collect($tierCounts)->map(fn ($n, $tier) => "T{$tier} {$n}")->implode(', '),
+            $changes === []
+                ? 'No airport changed tier.'
+                : count($changes).' changed tier: '.implode(', ', array_filter([$up ? "{$up} up" : null, $down ? "{$down} down" : null, $new ? "{$new} new" : null])).'.'
         ), array_filter([
             'tier_counts' => $tierCounts,
             'tier_changes' => array_slice($changes, 0, 500),

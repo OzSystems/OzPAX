@@ -2,6 +2,7 @@
 
 use App\Jobs\CalculateAirportTiers;
 use App\Jobs\ExpireStrandedPassengers;
+use App\Jobs\GenerateEventPassengers;
 use App\Jobs\GeneratePassengerItineraries;
 use App\Jobs\PurgeUnflownPassengers;
 use App\Jobs\RecordVatsimFlights;
@@ -34,6 +35,9 @@ Schedule::job(new TopUpPassengerNamePool)->hourlyAt('18');
 Schedule::job(new CalculateAirportTiers)->hourlyAt('19');
 Schedule::job(new ExpireStrandedPassengers)->hourlyAt('20');
 Schedule::job(new GeneratePassengerItineraries)->hourlyAt('21');
+
+// VATSIM events: reads my.vatsim.net, cancels event passengers whose window closed, tops up upcoming events
+Schedule::job(new GenerateEventPassengers)->hourlyAt('23');
 
 // Passengers who never flew, weeks after they were stranded
 Schedule::job(new PurgeUnflownPassengers)->dailyAt('21:00');

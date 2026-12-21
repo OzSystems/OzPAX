@@ -69,6 +69,13 @@
         @endif
     </nav>
 
+    <p class="cat-legend">
+        @foreach (\App\Http\Controllers\ActivityController::CATEGORIES as $key => [$name])
+            <span class="cat-{{ $key }}">{{ $name }}</span>
+        @endforeach
+        <span class="is-error">Error</span>
+    </p>
+
     @if ($entries->isEmpty())
         <p class="empty">Nothing recorded{{ $source ? ' from '.$source : '' }} yet.</p>
     @else
@@ -80,7 +87,8 @@
                 <tbody>
                     @foreach ($entries as $entry)
                         @php $data = $entry->data ?? []; @endphp
-                        <tr>
+                        @php $category = \App\Http\Controllers\ActivityController::categoryOf($entry->source); @endphp
+                        <tr class="{{ $category ? 'cat-'.$category : '' }} {{ $entry->level === 'error' ? 'is-error' : '' }}">
                             <td class="mono" title="{{ $entry->created_at?->diffForHumans() }}">{{ $entry->created_at?->format('j M H:i') }}</td>
                             <td>
                                 <a href="{{ route('console.activity', ['source' => $entry->source]) }}">{{ $entry->source }}</a>
@@ -158,5 +166,20 @@
         dl.facts dt { color: var(--muted); }
         dl.facts dd { margin: 0; font-weight: 600; color: var(--ink); }
         details summary { margin-top: 6px; }
+        table.activity > tbody > tr > td:first-child { border-left: 4px solid transparent; }
+        .cat-generation { --cat-bg: #eaf1fe; --cat-edge: #3b6fd8; }
+        .cat-events { --cat-bg: #fdebf3; --cat-edge: #c2407e; }
+        .cat-airports { --cat-bg: #e7f5ec; --cat-edge: #2f8a55; }
+        .cat-upkeep { --cat-bg: #f1ecfb; --cat-edge: #7a55c7; }
+        .cat-admin { --cat-bg: #fdf3df; --cat-edge: #c98a12; }
+        .cat-services { --cat-bg: #e4f4f5; --cat-edge: #23868d; }
+        .is-error { --cat-bg: #f4c4be; --cat-edge: #8f1a12; }
+        table.activity > tbody > tr[class*="cat-"] > td, table.activity > tbody > tr.is-error > td { background: var(--cat-bg); }
+        table.activity > tbody > tr[class*="cat-"] > td:first-child, table.activity > tbody > tr.is-error > td:first-child { border-left-color: var(--cat-edge); }
+        table.activity > tbody > tr.is-error > td { color: #5c0f0a; }
+        table.activity > tbody > tr.is-error a { color: #7a130c; font-weight: 700; }
+        table.activity table.inner, table.activity table.inner td { background: rgba(255, 255, 255, .7); }
+        .cat-legend { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 12px; font-size: 12.5px; font-weight: 600; }
+        .cat-legend span { padding: 2px 10px; border-radius: 999px; background: var(--cat-bg); border-left: 4px solid var(--cat-edge); color: var(--ink); }
     </style>
 @endsection

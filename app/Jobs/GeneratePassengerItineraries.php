@@ -55,7 +55,8 @@ class GeneratePassengerItineraries implements ShouldQueue
         $internationalIcaos = InternationalDestination::pluck('icao')->flip()->all();
 
         $headroomByIcao = $this->computeAirportHeadroom($airports);
-        $globalHeadroom = config('passengers.global_cap') - Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)->count();
+        // Event passengers (GenerateEventPassengers) have a cap of their own and don't count here
+        $globalHeadroom = config('passengers.global_cap') - Passenger::whereNull('vatsim_event_id')->whereNotIn('status', Passenger::ENDED_STATUSES)->count();
 
         if ($globalHeadroom <= 0) {
             ActivityLog::record('GeneratePassengerItineraries', 'Global cap of '.number_format(config('passengers.global_cap')).' active passengers already reached, skipping this run.');
@@ -162,7 +163,7 @@ class GeneratePassengerItineraries implements ShouldQueue
             $totalGenerated++;
         }
 
-        $active = Passenger::whereNotIn('status', Passenger::ENDED_STATUSES)->count();
+        $active = Passenger::whereNull('vatsim_event_id')->whereNotIn('status', Passenger::ENDED_STATUSES)->count();
 
         ActivityLog::record('GeneratePassengerItineraries', sprintf(
             'Generated %d passengers (tier breakdown %s, draws on full airports %s), %d origins had no usable destination, global active now %d.',
@@ -285,12 +286,14 @@ class GeneratePassengerItineraries implements ShouldQueue
     {
         $waiting = Passenger::query()
             ->where('status', 'waiting')
+            ->whereNull('vatsim_event_id')
             ->select('current_icao', DB::raw('count(*) as cnt'))
             ->groupBy('current_icao')
             ->pluck('cnt', 'current_icao');
 
         $boardedByOrigin = Passenger::query()
             ->where('status', 'boarded')
+            ->whereNull('vatsim_event_id')
             ->select('origin_icao', DB::raw('count(*) as cnt'))
             ->groupBy('origin_icao')
             ->pluck('cnt', 'origin_icao');

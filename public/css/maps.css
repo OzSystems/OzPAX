@@ -1002,3 +1002,102 @@ body:not([data-view="live"]) #passenger-panel {
 #map-nav .account-menu > summary { padding: 8px 14px; color: var(--muted); }
 #map-nav .account-menu > summary:hover, #map-nav .account-menu[open] > summary { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
 #map-nav .account .account-menu-list a { padding: 8px 12px; border-radius: 8px; color: #C7CEDD; }
+
+/* ---- Live map: VATSIM events (live.js eventsHtml), amber like every "passengers" badge ---- */
+.event-block {
+    margin-bottom: 10px;
+    background: rgba(251, 191, 36, 0.07);
+    border-color: rgba(251, 191, 36, 0.28);
+}
+
+.event-name {
+    color: var(--ink);
+    font-weight: 700;
+    font-size: 14px;
+}
+
+.event-name a {
+    color: inherit;
+    text-decoration: none;
+}
+
+.event-name a:hover {
+    text-decoration: underline;
+}
+
+.event-block .summary-sub + .summary-value {
+    display: inline-block;
+    margin-top: 8px;
+}
+
+details.event-trips {
+    margin-top: 8px;
+    border-top: 1px solid var(--rule);
+    padding-top: 6px;
+}
+
+details.event-trips summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.event-trip {
+    margin-top: 6px;
+}
+
+.stack.thin {
+    height: 4px;
+    margin: 3px 0 2px;
+}
+
+.event-route {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.event-tag {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #fbbf24;
+    background: rgba(251, 191, 36, 0.14);
+}
+
+/* "More stats": 24 hours or 7 days */
+.stats-ranges {
+    display: inline-flex;
+    gap: 2px;
+    margin-top: 8px;
+    padding: 2px;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+}
+
+.stats-range {
+    border: 0;
+    border-radius: 999px;
+    padding: 3px 10px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.stats-range:hover {
+    color: var(--ink);
+}
+
+.stats-range.active {
+    background: rgba(56, 189, 248, 0.18);
+    color: var(--ink);
+}

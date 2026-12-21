@@ -45,7 +45,8 @@ class ExpireStrandedPassengers implements ShouldQueue
         $timedOut = 0;
         $unreachable = 0;
 
-        foreach (Passenger::where('status', 'waiting')->get() as $passenger) {
+        // Event passengers have no route history to check and their own end (GenerateEventPassengers cancels them)
+        foreach (Passenger::where('status', 'waiting')->whereNull('vatsim_event_id')->get() as $passenger) {
             $isTimedOut = $passenger->expires_at !== null && $passenger->expires_at <= $now;
             $isUnreachable = $passenger->current_icao !== $passenger->destination_icao
                 && $graph->widestPath($passenger->current_icao, $passenger->destination_icao) <= 0;

@@ -41,12 +41,12 @@ class ActivityLogTest extends TestCase
         (new CalculateAirportTiers)->handle();
 
         $entry = ActivityLog::where('source', 'CalculateAirportTiers')->sole();
-        $this->assertStringContainsString('2 tier change(s): 1 up, 1 down or new.', $entry->message);
+        $this->assertStringContainsString('2 changed tier: 1 up, 1 down.', $entry->message);
         $this->assertSame([['YSCB', 5, 3], ['YMAY', 4, 5]], array_map(fn ($c) => [$c['icao'], $c['from'], $c['to']], $entry->data['tier_changes']));
 
         // Run again: nothing changes, nothing listed
         (new CalculateAirportTiers)->handle();
-        $this->assertStringContainsString('No tier changes.', ActivityLog::where('source', 'CalculateAirportTiers')->latest('id')->first()->message);
+        $this->assertStringContainsString('No airport changed tier.', ActivityLog::where('source', 'CalculateAirportTiers')->latest('id')->first()->message);
 
         $page = $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/activity?view=tiers')->assertOk()
             ->assertSeeText('2 airport(s) changed tier')

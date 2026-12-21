@@ -9,6 +9,7 @@ const LIVE_AIRPORTS_URL = '/flights/live/airports';
 const LIVE_PASSENGERS_URL = '/flights/live/passengers';
 const LIVE_MOST_TRAVELLED_URL = '/flights/live/most-travelled';
 const LIVE_ITINERARY_STATS_URL = '/flights/live/itinerary-stats';
+const LIVE_EVENTS_URL = '/flights/live/events';
 const passengerDetailUrl = (id) => `/flights/live/passengers/${id}`;
 const POLL_MS = 20_000; // VATSIM datafeed is cached server-side for 15s
 const TRAVELLED_PANEL_MINIMIZED_KEY = 'ozpax-travelled-panel-minimized';
@@ -28,6 +29,9 @@ let groundFlights = []; // on-the-ground sessions, surfaced only via airport pop
 let airportsData = emptyCollection();
 let itineraryStats = null; // "More stats" (MapController::liveItineraryStats) - fetched only while it's open
 let moreStatsOpen = false; // closed on every page load
+let moreStatsHours = 24; // 24 hours or 7 days (168)
+let liveEvents = []; // VATSIM events and their passengers (MapController::liveEvents)
+const eventTripsOpen = new Map(); // event id -> trip list open, once the viewer has toggled it
 let selection = null; // { type: 'airport', icao } | { type: 'aircraft', callsign } | { type: 'passenger', detail } | { type: 'options', detail, options }
 let polledAt = performance.now();
 let polledFlights = []; // the last poll's airborne features, the glide's starting points
@@ -386,7 +390,11 @@ function passengersSectionHtml(passengersJson, icao, tier) {
         : esc(d.icao)) + (d.tier ? ` <span class="panel-muted">T${d.tier}</span>` : '');
     const parts = topParts(
         (data.byDestination ?? []).sort((a, b) => b.count - a.count)
-            .map((d) => ({ label: `Going to ${destination(d)}`, text: `Going to ${d.icao}`, value: d.count })),
+            .map((d) => ({
+                label: `Going to ${destination(d)}` + (d.event ? ` <span class="event-tag">${fmt(d.event)} event</span>` : ''),
+                text: `Going to ${d.icao}` + (d.event ? ` (${d.event} event)` : ''),
+                value: d.count,
+            })),
         LOAD_COLORS,
         (count) => `${count} more destinations`,
     );
@@ -1026,6 +1034,86 @@ function summaryHtml({ airborne, onGround, waiting, boardedOnGround, flying }) {
         + `</div>`;
 }
 
+// --- Events: each VATSIM event's passengers, so what's left to fly is plain to see ---
+
+const EVENT_PARTS = [
+    { key: 'completed', label: 'Flown', color: '#22c55e' },
+    { key: 'boarded', label: 'On a flight', color: '#7dd3fc' },
+    { key: 'waiting', label: 'Left to fly', color: '#fbbf24' },
+    { key: 'cancelled', label: 'Cancelled', color: '#ef4444' },
+];
+
+function zulu(iso) {
+    const d = new Date(iso);
+    return `${String(d.getUTCHours()).padStart(2, '0')}${String(d.getUTCMinutes()).padStart(2, '0')}Z`;
+}
+
+function untilText(iso) {
+    const minutes = Math.max(0, Math.round((new Date(iso) - Date.now()) / 60000));
+    if (minutes < 60) return `${minutes}m`;
+    const hours = Math.floor(minutes / 60);
+    return hours < 24 ? `${hours}h ${String(minutes % 60).padStart(2, '0')}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
+
+function eventPhaseText(e) {
+    switch (e.phase) {
+        case 'upcoming': return `Starts ${zulu(e.start_at)} · passengers appear from ${zulu(e.generate_from)} (in ${untilText(e.generate_from)})`;
+        case 'building': return `Starts ${zulu(e.start_at)} · boarding opens ${zulu(e.boardable_from)} (in ${untilText(e.boardable_from)})`;
+        case 'boarding': return `Boarding now · starts ${zulu(e.start_at)} (in ${untilText(e.start_at)})`;
+        case 'running': return `Running until ${zulu(e.end_at)} (${untilText(e.end_at)} left)`;
+        case 'finished': return `Finished ${zulu(e.end_at)} · anyone still waiting is cancelled at ${zulu(e.cancels_at)}`;
+        default: return `${zulu(e.start_at)}–${zulu(e.end_at)}`;
+    }
+}
+
+function eventHtml(e) {
+    const t = e.totals;
+    const notMade = Math.max(0, t.target - t.generated);
+    const whole = Math.max(t.target, t.generated);
+    const parts = EVENT_PARTS.map((p) => ({ ...p, value: t[p.key] })).filter((p) => p.value > 0 || p.key === 'waiting');
+    const share = (value) => (whole ? Math.min(100, (value / whole) * 100) : 0);
+    const name = e.link
+        ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">${esc(e.name)}</a>`
+        : esc(e.name);
+
+    const trips = e.trips.map((trip) => {
+        const done = trip.completed + trip.boarded;
+        const tripWhole = Math.max(trip.target, trip.generated);
+        return `<div class="event-trip">`
+            + `<div class="row"><span><a href="#" class="icao" data-icao="${esc(trip.dep)}">${esc(trip.dep)}</a> → <a href="#" class="icao" data-icao="${esc(trip.arr)}">${esc(trip.arr)}</a></span>`
+            + `<span class="num"><strong>${fmt(trip.waiting)}</strong> left${done ? ` <span class="panel-muted">· ${fmt(trip.completed)} flown${trip.boarded ? `, ${fmt(trip.boarded)} on board` : ''}</span>` : ''}</span></div>`
+            + `<div class="stack thin">`
+            + EVENT_PARTS.filter((p) => trip[p.key] > 0).map((p) => `<span style="width:${tripWhole ? Math.min(100, (trip[p.key] / tripWhole) * 100) : 0}%;background:${p.color}"></span>`).join('')
+            + `</div>`
+            + (trip.route ? `<div class="summary-sub event-route">${esc(trip.route)}</div>` : '')
+            + `</div>`;
+    }).join('');
+
+    const notMadeRow = notMade > 0 && e.phase !== 'finished'
+        ? `<div class="row"><span>${legendDot('#334155')}Still to appear</span><span class="num">${fmt(notMade)}</span></div>`
+        : '';
+
+    return `<div class="summary-block event-block">`
+        + `<div class="event-name">${name}</div>`
+        + `<div class="summary-sub">${eventPhaseText(e)}</div>`
+        + (e.phase === 'upcoming'
+            ? `<div class="row panel-muted"><span>${fmt(t.target)} passengers over ${e.trips.length} trips</span></div>`
+            : `<span class="summary-value">${fmt(t.waiting)}</span><span class="summary-label">left to fly</span>`
+                + `<div class="stack" role="img" aria-label="${parts.map((p) => `${p.label} ${fmt(p.value)}`).join(', ')}${notMade ? `, still to appear ${fmt(notMade)}` : ''}">`
+                + parts.filter((p) => p.value > 0).map((p) => `<span style="width:${share(p.value)}%;background:${p.color}"></span>`).join('')
+                + `</div>`
+                + parts.map((p) => `<div class="row"><span>${legendDot(p.color)}${p.label}</span><span class="num">${fmt(p.value)}</span></div>`).join('')
+                + notMadeRow
+                + `<details class="event-trips" data-event="${Number(e.id)}"${(eventTripsOpen.get(Number(e.id)) ?? e.trips.length <= 6) ? ' open' : ''}><summary>${e.trips.length} trip${e.trips.length === 1 ? '' : 's'}</summary>${trips}</details>`)
+        + `</div>`;
+}
+
+function eventsHtml() {
+    if (!liveEvents.length) return '';
+
+    return `<div class="heading">Events</div>${liveEvents.map(eventHtml).join('')}`;
+}
+
 // "More stats": the itineraries generated lately, by how they've got on - like the itineraries block above it. Those
 // waiting to start or on a flight are one row, "Still under way": the block above splits them up.
 function moreStatsHtml() {
@@ -1039,13 +1127,13 @@ function moreStatsHtml() {
             // Waiting to start or on a flight - the block above splits these up
             { label: 'Still under way', value: s.not_started + s.on_flight, color: '#64748b' },
             { label: 'Stranded', value: s.stranded, color: '#ef4444' },
-            ...(s.cancelled > 0 ? [{ label: 'Cancelled', value: s.cancelled, color: '#334155' }] : []),
+            { label: 'Cancelled', value: s.cancelled, color: '#f97316' },
         ];
         const share = (value) => (s.generated ? (value / s.generated) * 100 : 0);
 
         body = `<div class="summary-block">`
             + `<span class="summary-value">${fmt(s.generated)}</span><span class="summary-label">Itineraries generated</span>`
-            + `<div class="summary-sub">in the last ${s.hours} hours</div>`
+            + `<div class="summary-sub">in the last ${s.hours === 168 ? '7 days' : `${s.hours} hours`}</div>`
             + `<div class="stack" role="img" aria-label="${parts.map((p) => `${p.label} ${fmt(p.value)}`).join(', ')}">`
             + parts.filter((p) => p.value > 0).map((p) => `<span style="width:${share(p.value)}%;background:${p.color}"></span>`).join('')
             + `</div>`
@@ -1053,16 +1141,28 @@ function moreStatsHtml() {
             + `</div>`;
     }
 
-    return `<details class="layers more-stats" ${moreStatsOpen ? 'open' : ''}><summary class="heading">More stats</summary>${body}</details>`;
+    const range = [[24, '24 hours'], [168, '7 days']].map(([hours, label]) => (
+        `<button type="button" class="stats-range${moreStatsHours === hours ? ' active' : ''}" data-hours="${hours}" aria-pressed="${moreStatsHours === hours}">${label}</button>`
+    )).join('');
+
+    return `<details class="layers more-stats" ${moreStatsOpen ? 'open' : ''}><summary class="heading">More stats</summary>`
+        + `<div class="stats-ranges" role="group" aria-label="Period">${range}</div>${body}</details>`;
 }
 
 async function loadItineraryStats() {
-    itineraryStats = await fetchJson(LIVE_ITINERARY_STATS_URL);
+    const hours = moreStatsHours;
+    const stats = await fetchJson(`${LIVE_ITINERARY_STATS_URL}?hours=${hours}`);
+    if (hours !== moreStatsHours) return; // switched again while this loaded
+    itineraryStats = stats;
     renderStats();
 }
 
 // <details> doesn't bubble its toggle, hence the capture
 function onStatsToggle(e) {
+    if (e.target.matches?.('details.event-trips')) {
+        eventTripsOpen.set(Number(e.target.dataset.event), e.target.open);
+        return;
+    }
     if (!e.target.matches?.('details.more-stats')) return;
     if (moreStatsOpen === e.target.open) return; // a re-render, not the user
     moreStatsOpen = e.target.open;
@@ -1101,6 +1201,7 @@ function renderStats() {
 
     stats.innerHTML = `
         ${summaryHtml({ airborne, onGround, waiting, boardedOnGround, flying })}
+        ${eventsHtml()}
         ${moreStatsHtml()}
         <div class="heading">Busiest right now</div>
         ${rows}
@@ -1124,6 +1225,15 @@ function flyToAirport(icao) {
 }
 
 function onStatsClick(e) {
+    const range = e.target.closest('button.stats-range');
+    if (range) {
+        moreStatsHours = Number(range.dataset.hours);
+        itineraryStats = null; // "Loading…" until the new period arrives
+        renderStats();
+        loadItineraryStats();
+        return;
+    }
+
     const link = e.target.closest('a.icao');
     if (!link) return;
     e.preventDefault();
@@ -1638,11 +1748,12 @@ export async function mount(context) {
     applyLayerSettings();
 
     const refresh = async () => {
-        const [flights, airports, passengers, travelled] = await Promise.all([
+        const [flights, airports, passengers, travelled, events] = await Promise.all([
             fetchJson(LIVE_FLIGHTS_URL),
             fetchJson(LIVE_AIRPORTS_URL),
             fetchJson(LIVE_PASSENGERS_URL),
             fetchJson(LIVE_MOST_TRAVELLED_URL),
+            fetchJson(LIVE_EVENTS_URL).catch(() => ({ events: [] })),
         ]);
         if (!ctx.alive()) return;
 
@@ -1652,6 +1763,7 @@ export async function mount(context) {
         flightsData = { ...flights, features: polledFlights };
         airportsData = attachLatProperty(mergeAirportPassengers(airports, passengers));
         mostTravelled = travelled;
+        liveEvents = events?.events ?? [];
 
         map.getSource('live-flights')?.setData(flightsData);
         map.getSource('airports')?.setData(airportsData);
