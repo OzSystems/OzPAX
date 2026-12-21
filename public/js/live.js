@@ -155,9 +155,12 @@ function mergeAirportPassengers(airports, passengers) {
         ...airports,
         features: airports.features.map((f) => {
             const passengersJson = byIcao.get(f.properties.icao) ?? null;
-            const total = passengersJson ? (JSON.parse(passengersJson).total ?? 0) : 0;
+            const data = passengersJson ? JSON.parse(passengersJson) : null;
+            const total = data?.total ?? 0;
+            // Event passengers don't count towards the tier's limit, so the gauge fills by everyone else
+            const events = (data?.byDestination ?? []).reduce((sum, d) => sum + Number(d.event ?? 0), 0);
 
-            return { ...f, properties: { ...f.properties, passengers_json: passengersJson, passengers_total: total } };
+            return { ...f, properties: { ...f.properties, passengers_json: passengersJson, passengers_total: total, passengers_regular: total - events } };
         }),
     };
 }
@@ -399,7 +402,13 @@ function passengersSectionHtml(passengersJson, icao, tier) {
         (count) => `${count} more destinations`,
     );
     const cap = Number(TIER_CAPS[tier] ?? 0);
-    const sub = cap ? `${percent(data.total, cap)}% of the ${fmt(cap)} a Tier ${tier} airport can hold` : '';
+    const events = (data.byDestination ?? []).reduce((sum, d) => sum + Number(d.event ?? 0), 0);
+    const regular = data.total - events;
+    // Event passengers sit outside the tier's limit
+    const sub = [
+        cap ? `${percent(regular, cap)}% of the ${fmt(cap)} a Tier ${tier} airport can hold` : '',
+        events ? `${fmt(events)} for events, not counted towards that` : '',
+    ].filter(Boolean).join(' · ');
 
     const pick = CAN_EXPLORE
         ? `<div class="row"><a href="#" class="random-pax" data-icao="${esc(icao)}">Open a random passenger &#9656;</a></div>`
@@ -655,6 +664,7 @@ function airportsWithOptions(options) {
                 total: 0,
                 passengers_json: null,
                 passengers_total: 0,
+                passengers_regular: 0,
             },
         }));
 
@@ -1612,7 +1622,8 @@ export async function mount(context) {
     addGaugeImages();
 
     // Airports with anyone waiting get a gauge above their circle: the count in the middle, and an amber ring
-    // that fills as the airport nears how many its tier can hold (TIER_CAPS).
+    // that fills as the airport nears how many its tier can hold (TIER_CAPS) - by regular passengers only, as event
+    // passengers don't count towards it.
     const tierCap = ['match', ['get', 'tier'], ...[1, 2, 3, 4].flatMap((t) => [t, Number(TIER_CAPS[t] ?? 1)]), Number(TIER_CAPS[5] ?? 1)];
     map.addLayer({
         id: 'airports-passenger-badge',
@@ -1620,7 +1631,7 @@ export async function mount(context) {
         source: 'airports',
         filter: ['>', ['get', 'passengers_total'], 0],
         layout: {
-            'icon-image': gaugeImage('waiting', ['get', 'passengers_total'], tierCap),
+            'icon-image': gaugeImage('waiting', ['coalesce', ['get', 'passengers_regular'], ['get', 'passengers_total']], tierCap),
             'icon-offset': [0, -26],
             'icon-allow-overlap': true,
             'icon-ignore-placement': true,

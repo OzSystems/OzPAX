@@ -111,10 +111,10 @@ return [
     'reconnect_grace_minutes' => 8,
 
     // Days the decision console keeps its records.
-    'decision_log_days' => 30,
+    'decision_log_days' => 3,
 
     // Days the console's activity page keeps what jobs and admin buttons reported.
-    'activity_log_days' => 90,
+    'activity_log_days' => 30,
 
     // Passengers for VATSIM events in the division (GenerateEventPassengers, hourly at :23).
     'events' => [
@@ -127,7 +127,7 @@ return [
         'cancel_hours_after' => 6,
         // Passengers per direct trip (one direction) for a 3-hour event, by the quieter airport's tier. Scaled
         // by the event's length (half to double).
-        'trip_target_by_tier' => [1 => 300, 2 => 200, 3 => 120, 4 => 50, 5 => 50],
+        'trip_target_by_tier' => [1 => 1500, 2 => 1000, 3 => 500, 4 => 100, 5 => 50],
         // An event with no routes listed and more airports than this only gets trips to and from its busiest
         // airport, not every pair (8 airports would be 56 trips).
         'max_all_pairs_airports' => 6,
