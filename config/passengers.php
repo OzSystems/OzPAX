@@ -122,7 +122,7 @@ return [
     // Passengers for VATSIM events in the division (GenerateEventPassengers, hourly at :23).
     'events' => [
         'division' => 'PAC',
-        // Passengers start appearing this long before the start, topped up each hour until the start.
+        // Passengers start appearing this long before the start, building up every 15 minutes until boarding opens.
         'generate_hours_before' => 6,
         // They can board from this long before the start...
         'board_minutes_before' => 30,
@@ -130,12 +130,15 @@ return [
         'cancel_hours_after' => 6,
         // Passengers per direct trip (one direction) for a 3-hour event, by the quieter airport's tier. Scaled
         // by the event's length (half to double).
-        'trip_target_by_tier' => [1 => 1500, 2 => 1000, 3 => 500, 4 => 100, 5 => 50],
+        'trip_target_by_tier' => [1 => 2000, 2 => 1000, 3 => 500, 4 => 100, 5 => 50],
         // An event with no routes listed and more airports than this only gets trips to and from its busiest
         // airport, not every pair (8 airports would be 56 trips).
         'max_all_pairs_airports' => 6,
         // A one-airport event: trips out to, and in from, at most this many of its busiest routes each way.
         'single_airport_routes' => 6,
+        // From boarding open until the end, this share of the passengers who have left each trip (boarded or flown)
+        // are made again: 0 never tops up, 1 keeps every trip at its target. 0.5 replaces every second one.
+        'replenish' => 0.5,
         // Most event passengers under way at once, across every event. Separate from global_cap and tier_caps.
         'cap' => 20000,
     ],

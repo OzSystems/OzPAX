@@ -17,14 +17,15 @@ use Illuminate\Support\Facades\Http;
 use Throwable;
 
 /**
- * Passengers for VATSIM events in the division, hourly:
+ * Passengers for VATSIM events in the division, every 15 minutes:
  *
  * 1. Reads the events from my.vatsim.net, as OzServer does: organised by the division, not controller examinations.
  *    An event that disappears before it starts is called off. An empty or failed feed changes nothing.
  * 2. Cancels event passengers still on the ground once their window has closed (events.cancel_hours_after the end),
  *    or whose event or trip has gone. Anyone boarded stays on their flight.
- * 3. From events.generate_hours_before the start until the end, tops each trip (EventTrips) up towards its target:
- *    a sixth more each hour over the six hours, so they build up, and the whole target from the start.
+ * 3. From events.generate_hours_before the start, builds each trip (EventTrips) up towards its target in 15-minute
+ *    steps, all of it by the time boarding opens. From then until the end, events.replenish of those who have left
+ *    on each trip are made again, so the airports don't run dry mid-event.
  *
  * Event passengers are direct only, can board from events.board_minutes_before the start, and sit outside the
  * normal caps (they have events.cap of their own).
@@ -260,20 +261,26 @@ class GenerateEventPassengers implements ShouldQueue
             ->orderBy('start_at')
             ->get();
 
+        $replenish = max(0.0, min(1.0, (float) config('passengers.events.replenish')));
+
         foreach ($events as $event) {
-            // A sixth of the target in the first hour of the six, all of it by the last hour and once it's begun
-            $share = min(1, (floor($event->generateFrom()->diffInMinutes($now, false) / 60) + 1) / $hours);
+            // Built up in 15-minute steps from generateFrom, the whole target in place by the time boarding opens
+            $steps = max(1, (int) ceil($event->generateFrom()->diffInMinutes($event->boardableFrom(), true) / 15));
+            $share = min(1, (floor($event->generateFrom()->diffInMinutes($now, false) / 15) + 1) / $steps);
 
             if ($share <= 0) {
                 continue;
             }
+
+            // Once boarding opens and until the end, a share of those who have left each trip are made again
+            $left = $replenish > 0 && $now->gte($event->boardableFrom()) ? $this->leftByTrip($event) : [];
 
             $generated = $event->generated ?? [];
             $made = 0;
 
             foreach ($event->trips as $trip) {
                 $key = $trip['dep'].'|'.$trip['arr'];
-                $want = (int) ceil($trip['target'] * $share) - (int) ($generated[$key] ?? 0);
+                $want = (int) ceil($trip['target'] * $share) + (int) floor(($left[$key] ?? 0) * $replenish) - (int) ($generated[$key] ?? 0);
                 $want = min($want, $headroom);
 
                 if ($want <= 0) {
@@ -300,6 +307,33 @@ class GenerateEventPassengers implements ShouldQueue
         }
 
         return $result;
+    }
+
+    /**
+     * The event's passengers who have left on their trip so far (boarded or flown), by trip: where their first flight
+     * left from, or where they're boarded from.
+     *
+     * @return array<string, int>
+     */
+    private function leftByTrip(VatsimEvent $event): array
+    {
+        $firstLegIds = DB::table('passenger_flight_history as fh')
+            ->join('passengers as ep', 'ep.id', '=', 'fh.passenger_id')
+            ->where('ep.vatsim_event_id', $event->id)
+            ->select(DB::raw('min(fh.id) as id'))
+            ->groupBy('fh.passenger_id');
+        $firstDep = DB::table('passenger_flight_history as first')
+            ->joinSub($firstLegIds, 'fl', 'fl.id', '=', 'first.id')
+            ->select('first.passenger_id', 'first.dep');
+
+        return DB::table('passengers as p')
+            ->leftJoinSub($firstDep, 'h', 'h.passenger_id', '=', 'p.id')
+            ->where('p.vatsim_event_id', $event->id)
+            ->where(fn ($q) => $q->where('p.status', 'boarded')->orWhereNotNull('h.dep'))
+            ->groupBy(DB::raw('coalesce(h.dep, p.current_icao)'), 'p.destination_icao')
+            ->get([DB::raw('coalesce(h.dep, p.current_icao) as dep'), 'p.destination_icao', DB::raw('count(*) as n')])
+            ->mapWithKeys(fn ($row) => [$row->dep.'|'.$row->destination_icao => (int) $row->n])
+            ->all();
     }
 
     /** @param  array{dep: string, arr: string}  $trip */

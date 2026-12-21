@@ -24,7 +24,7 @@ class ActivityController extends Controller
     public const SCHEDULE = [
         'RecordVatsimFlights' => ['Reads the VATSIM feed', 'every 15 seconds', 2],
         'GeneratePassengerItineraries' => ['Generates passengers', 'hourly at :21', 125],
-        'GenerateEventPassengers' => ['VATSIM event passengers', 'hourly at :23', 125],
+        'GenerateEventPassengers' => ['VATSIM event passengers', 'every 15 minutes', 35],
         'ExpireStrandedPassengers' => ['Strands passengers with no way on', 'hourly at :20', 125],
         'CalculateAirportTiers' => ['Recalculates airport tiers', 'hourly at :19', 125],
         'TopUpPassengerNamePool' => ['Tops up the name pool', 'hourly at :18', 125],

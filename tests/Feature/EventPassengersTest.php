@@ -128,34 +128,35 @@ class EventPassengersTest extends TestCase
         $this->assertCount(6, VatsimEvent::find(22063)->trips);
     }
 
-    public function test_passengers_appear_six_hours_before_and_build_up_each_hour(): void
+    public function test_passengers_appear_six_hours_before_and_build_up_every_fifteen_minutes(): void
     {
         $this->fakeFeed([$this->milkRun()]); // 07:00-11:00Z, so each trip's target is 40 or 27 (4 hours)
         $total = fn () => Passenger::whereNotNull('vatsim_event_id')->count();
-        $target = array_sum(array_column(VatsimEvent::find(22063)?->trips ?? [], 'target'));
 
-        $this->runJob(); // 00:23, before 01:00
-        $this->assertSame(0, $total());
+        Carbon::setTestNow('2026-12-21 00:45:00');
+        $this->runJob();
+        $this->assertSame(0, $total(), 'not before 6 hours out');
         $target = array_sum(array_column(VatsimEvent::find(22063)->trips, 'target'));
         $this->assertSame(40 + 40 + 27 + 27 + 27 + 27, $target);
 
-        Carbon::setTestNow('2026-12-21 01:23:00');
+        // 22 steps of 15 minutes from 01:00 to boarding at 06:30
+        Carbon::setTestNow('2026-12-21 01:00:00');
         $this->runJob();
-        $firstHour = $total();
-        $this->assertGreaterThan(0, $firstHour);
-        $this->assertLessThanOrEqual((int) ceil($target / 6) + 6, $firstHour, 'about a sixth');
+        $first = $total();
+        $this->assertGreaterThan(0, $first);
+        $this->assertLessThanOrEqual(6 * (int) ceil(40 / 22), $first, 'one step of 22');
 
-        Carbon::setTestNow('2026-12-21 03:23:00');
+        Carbon::setTestNow('2026-12-21 01:15:00');
         $this->runJob();
-        $this->assertGreaterThan($firstHour, $total());
+        $this->assertGreaterThan($first, $total());
 
-        Carbon::setTestNow('2026-12-21 06:23:00');
+        Carbon::setTestNow('2026-12-21 06:15:00');
         $this->runJob();
-        $this->assertSame($target, $total(), 'all of it by the last hour before the start');
+        $this->assertSame($target, $total(), 'all of it by the time boarding opens');
 
-        Carbon::setTestNow('2026-12-21 07:23:00');
+        Carbon::setTestNow('2026-12-21 07:15:00');
         $this->runJob();
-        $this->assertSame($target, $total(), 'never more than the target');
+        $this->assertSame($target, $total(), 'nobody has left, so nothing to replace');
 
         $p = Passenger::whereNotNull('vatsim_event_id')->first();
         $this->assertSame('2026-12-21 06:30:00', $p->boardable_from->format('Y-m-d H:i:s'));
@@ -381,6 +382,38 @@ class EventPassengersTest extends TestCase
         $trip = collect($this->getJson('/flights/live/events')->assertOk()->json('events.0.trips'))->firstWhere('arr', 'YMML');
 
         $this->assertSame(1, $trip['completed']);
+    }
+
+    public function test_during_the_event_a_share_of_those_who_left_are_made_again(): void
+    {
+        config(['passengers.events.replenish' => 0.5]);
+        $this->fakeFeed([$this->milkRun()]);
+        Carbon::setTestNow('2026-12-21 06:15:00');
+        $this->runJob();
+        $trip = fn () => Passenger::where('vatsim_event_id', 22063)->where('origin_icao', 'YSSY')->where('destination_icao', 'YMML');
+        $this->assertSame(40, $trip()->count());
+
+        // 10 boarded, 10 flown (landed at YMML)
+        $ids = $trip()->orderBy('id')->limit(20)->pluck('id');
+        Passenger::whereIn('id', $ids->take(10))->update(['status' => 'boarded']);
+        foreach ($ids->slice(10) as $id) {
+            Passenger::where('id', $id)->update(['status' => 'completed', 'current_icao' => 'YMML', 'origin_icao' => 'YMML']);
+            PassengerFlightHistory::create(['passenger_id' => $id, 'callsign' => 'QFA1', 'dep' => 'YSSY', 'arr' => 'YMML', 'departed_at' => now(), 'landed_at' => now()]);
+        }
+
+        Carbon::setTestNow('2026-12-21 07:30:00');
+        $this->runJob();
+        $this->assertSame(30, $trip()->where('status', 'waiting')->count(), '40 made, 20 left, 10 made again');
+        $this->assertSame(50, VatsimEvent::find(22063)->generated['YSSY|YMML'], 'half of the 20 who left made again');
+
+        Carbon::setTestNow('2026-12-21 07:45:00');
+        $this->runJob();
+        $this->assertSame(50, VatsimEvent::find(22063)->generated['YSSY|YMML'], 'not again for the same ones');
+
+        Carbon::setTestNow('2026-12-21 11:15:00');
+        Passenger::whereIn('id', $trip()->where('status', 'waiting')->limit(10)->pluck('id'))->update(['status' => 'boarded']);
+        $this->runJob();
+        $this->assertSame(50, VatsimEvent::find(22063)->generated['YSSY|YMML'], 'none after the event ends');
     }
 
     // --- helpers ---
