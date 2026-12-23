@@ -91,6 +91,45 @@
             @endforeach
         </div>
 
+        @php
+            $countdown = $report['countdown'];
+            $waitingTotal = array_sum(array_map('array_sum', $countdown));
+        @endphp
+        <h2>Days until stranded</h2>
+        <p class="muted">Waiting passengers by how long they have left before they’re stranded: {{ config('passengers.expiry_days') }} days without a flight, starting again each time they land. Boarded passengers aren’t counted, as they start again when their flight lands.</p>
+        @if ($waitingTotal === 0)
+            <p class="muted">No passengers are waiting.</p>
+        @else
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Time left</th>
+                            @foreach ($verdictLabels as $verdict => $label)
+                                <th class="num"><span class="pill {{ $verdictPills[$verdict] }}">{{ $label }}</span></th>
+                            @endforeach
+                            <th class="num">Waiting</th>
+                            <th class="num">Share</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($report['countdown_labels'] as $bucket => $label)
+                            @php $row = $countdown[$bucket]; $rowTotal = array_sum($row); @endphp
+                            @continue($bucket === 'overdue' && $rowTotal === 0)
+                            <tr>
+                                <td><strong>{{ $label }}</strong></td>
+                                @foreach (array_keys($verdictLabels) as $verdict)
+                                    <td class="num">{{ number_format($row[$verdict]) }}</td>
+                                @endforeach
+                                <td class="num"><strong>{{ number_format($rowTotal) }}</strong></td>
+                                <td class="num">{{ round($rowTotal / $waitingTotal * 100, 1) }}%</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
+
         <h2>Why</h2>
         <div class="table-scroll">
             <table>

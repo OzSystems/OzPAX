@@ -128,6 +128,31 @@ class ItineraryViabilityTest extends TestCase
         $this->assertSame(1, app(ItineraryViability::class)->report()['generator_disagrees']);
     }
 
+    public function test_waiting_passengers_are_counted_by_days_until_stranded(): void
+    {
+        config(['passengers.expiry_days' => 7]);
+
+        $this->passenger('YMML', 'YSSY')->update(['expires_at' => now()->addHours(5)]);   // under a day, can get there
+        $this->passenger('YBRM', 'YMAY')->update(['expires_at' => now()->addHours(20)]);  // under a day, can't
+        $this->passenger('YBRM', 'YMAY')->update(['expires_at' => now()->addHours(30)]);  // 1-2 days, can't
+        $this->passenger('YMML', 'YSSY')->update(['expires_at' => now()->subMinute()]);   // overdue
+        $this->passenger('YMML', 'YSSY');                                                 // 7 days: the last bucket
+        $this->boarded('YMML', 'YSSY', 'YSSY');                                           // boarded: not counted
+
+        $report = app(ItineraryViability::class)->report();
+        $none = ['viable' => 0, 'at_risk' => 0, 'not_viable' => 0];
+
+        $this->assertSame(['viable' => 1, 'at_risk' => 0, 'not_viable' => 0], $report['countdown']['overdue']);
+        $this->assertSame(['viable' => 1, 'at_risk' => 0, 'not_viable' => 1], $report['countdown'][0]);
+        $this->assertSame(['viable' => 0, 'at_risk' => 0, 'not_viable' => 1], $report['countdown'][1]);
+        $this->assertSame($none, $report['countdown'][2]);
+        $this->assertSame(['viable' => 1, 'at_risk' => 0, 'not_viable' => 0], $report['countdown'][6]);
+        $this->assertSame('6+ days', $report['countdown_labels'][6]);
+
+        $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/viability')
+            ->assertOk()->assertSee('Days until stranded')->assertSee('Under 1 day')->assertSee('Due at the next hourly check');
+    }
+
     public function test_the_report_page_is_behind_the_console_attribute(): void
     {
         $this->passenger('YBRM', 'YMAY');

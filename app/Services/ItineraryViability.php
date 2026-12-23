@@ -82,7 +82,9 @@ class ItineraryViability
         $minDirect = (int) config('passengers.min_direct_flights');
         $airports = Airport::get(['icao', 'name', 'lat', 'lon', 'tier'])->keyBy('icao');
 
-        $trips = $this->trips($recentSince);
+        $countdownDays = self::countdownDays();
+        $trips = $this->trips($recentSince, $now, $countdownDays);
+        $countdown = array_fill_keys(array_keys($countdownDays), array_fill_keys(self::VERDICTS, 0));
         $verdicts = array_fill_keys(self::VERDICTS, 0);
         $reasons = array_fill_keys(array_keys(self::REASONS), 0);
         $byStatus = [];
@@ -106,6 +108,10 @@ class ItineraryViability
             $verdicts[$verdict] += $count;
             $reasons[$reason] += $count;
             $byStatus[$trip->status][$verdict] = ($byStatus[$trip->status][$verdict] ?? 0) + $count;
+
+            foreach (array_keys($countdownDays) as $bucket) {
+                $countdown[$bucket][$verdict] += (int) $trip->{"left_{$bucket}"};
+            }
 
             $chance = $this->tripChance($reason, $assessment);
             $chanceSum += $chance * $count;
@@ -195,6 +201,8 @@ class ItineraryViability
             'share' => array_map(fn (int $n) => $total > 0 ? round($n / $total * 100, 1) : 0.0, $verdicts),
             'reasons' => array_filter($reasons),
             'by_status' => $byStatus,
+            'countdown' => $countdown,
+            'countdown_labels' => $countdownDays,
             'failing_pairs' => array_slice(array_values($failingPairs), 0, 40),
             'failing_airports' => collect(array_slice($failingAirports, 0, 15, true))
                 ->map(fn (int $n, string $icao) => ['icao' => $icao, 'passengers' => $n, 'tier' => $airports->get($icao)?->tier, 'name' => $airports->get($icao)?->name])
@@ -223,15 +231,16 @@ class ItineraryViability
      * Every itinerary under way, grouped into trips: status, where they are (or, boarded, where their flight
      * lands), destination and flights taken.
      *
+     * @param  array<int|string, string>  $countdownDays  from countdownDays()
      * @return Collection<int, object>
      */
-    private function trips(Carbon $recentSince): Collection
+    private function trips(Carbon $recentSince, Carbon $now, array $countdownDays): Collection
     {
         $legs = DB::table('passenger_flight_history')
             ->select('passenger_id', DB::raw('count(*) as legs'))
             ->groupBy('passenger_id');
 
-        return DB::table('passengers as p')
+        $query = DB::table('passengers as p')
             ->leftJoinSub($legs, 'h', 'h.passenger_id', '=', 'p.id')
             ->leftJoin('flight_sessions as s', 's.id', '=', 'p.boarded_flight_session_id')
             ->whereIn('p.status', ['waiting', 'boarded'])
@@ -243,8 +252,39 @@ class ItineraryViability
             ->selectRaw('count(*) as passengers')
             ->selectRaw('max(p.generated_at) as newest')
             ->selectRaw('min(p.id) as sample_id')
-            ->selectRaw('sum(case when p.generated_at >= ? then 1 else 0 end) as recent', [$recentSince])
-            ->get();
+            ->selectRaw('sum(case when p.generated_at >= ? then 1 else 0 end) as recent', [$recentSince]);
+
+        // Waiting passengers by whole days left before ExpireStrandedPassengers strands them (boarded ones get a
+        // fresh expiry when they land). The last day is open-ended, in case expiry_days was made shorter.
+        $last = array_key_last($countdownDays);
+
+        foreach (array_keys($countdownDays) as $bucket) {
+            [$sql, $bindings] = match (true) {
+                $bucket === 'overdue' => ['p.expires_at <= ?', [$now]],
+                $bucket === $last => ['p.expires_at > ?', [$now->copy()->addDays($bucket)]],
+                default => ['p.expires_at > ? and p.expires_at <= ?', [$now->copy()->addDays($bucket), $now->copy()->addDays($bucket + 1)]],
+            };
+            $query->selectRaw("sum(case when p.status = 'waiting' and {$sql} then 1 else 0 end) as left_{$bucket}", $bindings);
+        }
+
+        return $query->get();
+    }
+
+    /** @return array<int|string, string> Each countdown bucket's label: 'overdue', then whole days left, 0 first. */
+    public static function countdownDays(): array
+    {
+        $days = max(1, (int) config('passengers.expiry_days'));
+        $labels = ['overdue' => 'Due at the next hourly check'];
+
+        for ($day = 0; $day < $days; $day++) {
+            $labels[$day] = match (true) {
+                $day === 0 => 'Under 1 day',
+                $day === $days - 1 => "{$day}+ days",
+                default => "{$day}–".($day + 1).' days',
+            };
+        }
+
+        return $labels;
     }
 
     /**
