@@ -66,6 +66,11 @@ class ItineraryViability
 
     public const VERDICTS = ['viable', 'at_risk', 'not_viable'];
 
+    /** The countdown's top routes are shown for this many days left (under 1, 1-2, 2-3): later ones have time. */
+    public const COUNTDOWN_ROUTE_DAYS = 3;
+
+    public const COUNTDOWN_TOP_ROUTES = 3;
+
     /** Chance-of-getting-there bands for the report, lowest bound first-matched from the top. */
     public const CHANCE_BANDS = ['90' => '90% or more', '70' => '70–90%', '40' => '40–70%', '0' => 'Under 40%'];
 
@@ -85,6 +90,7 @@ class ItineraryViability
         $countdownDays = self::countdownDays();
         $trips = $this->trips($recentSince, $now, $countdownDays);
         $countdown = array_fill_keys(array_keys($countdownDays), array_fill_keys(self::VERDICTS, 0));
+        $countdownRoutes = array_fill(0, min(self::COUNTDOWN_ROUTE_DAYS, count($countdownDays) - 1), array_fill_keys(self::VERDICTS, []));
         $verdicts = array_fill_keys(self::VERDICTS, 0);
         $reasons = array_fill_keys(array_keys(self::REASONS), 0);
         $byStatus = [];
@@ -110,7 +116,13 @@ class ItineraryViability
             $byStatus[$trip->status][$verdict] = ($byStatus[$trip->status][$verdict] ?? 0) + $count;
 
             foreach (array_keys($countdownDays) as $bucket) {
-                $countdown[$bucket][$verdict] += (int) $trip->{"left_{$bucket}"};
+                $left = (int) $trip->{"left_{$bucket}"};
+                $countdown[$bucket][$verdict] += $left;
+
+                if ($left > 0 && isset($countdownRoutes[$bucket])) {
+                    $route = "{$trip->current_icao}>{$trip->destination_icao}";
+                    $countdownRoutes[$bucket][$verdict][$route] = ($countdownRoutes[$bucket][$verdict][$route] ?? 0) + $left;
+                }
             }
 
             $chance = $this->tripChance($reason, $assessment);
@@ -203,6 +215,15 @@ class ItineraryViability
             'by_status' => $byStatus,
             'countdown' => $countdown,
             'countdown_labels' => $countdownDays,
+            'countdown_routes' => array_map(fn (array $byVerdict) => array_map(function (array $routes) {
+                arsort($routes);
+
+                return collect(array_slice($routes, 0, self::COUNTDOWN_TOP_ROUTES, true))->map(function (int $n, string $route) {
+                    [$from, $destination] = explode('>', $route);
+
+                    return ['from' => $from, 'destination' => $destination, 'passengers' => $n];
+                })->values()->all();
+            }, $byVerdict), $countdownRoutes),
             'failing_pairs' => array_slice(array_values($failingPairs), 0, 40),
             'failing_airports' => collect(array_slice($failingAirports, 0, 15, true))
                 ->map(fn (int $n, string $icao) => ['icao' => $icao, 'passengers' => $n, 'tier' => $airports->get($icao)?->tier, 'name' => $airports->get($icao)?->name])
@@ -256,18 +277,30 @@ class ItineraryViability
 
         // Waiting passengers by whole days left before ExpireStrandedPassengers strands them (boarded ones get a
         // fresh expiry when they land). The last day is open-ended, in case expiry_days was made shorter.
-        $last = array_key_last($countdownDays);
-
         foreach (array_keys($countdownDays) as $bucket) {
-            [$sql, $bindings] = match (true) {
-                $bucket === 'overdue' => ['p.expires_at <= ?', [$now]],
-                $bucket === $last => ['p.expires_at > ?', [$now->copy()->addDays($bucket)]],
-                default => ['p.expires_at > ? and p.expires_at <= ?', [$now->copy()->addDays($bucket), $now->copy()->addDays($bucket + 1)]],
-            };
-            $query->selectRaw("sum(case when p.status = 'waiting' and {$sql} then 1 else 0 end) as left_{$bucket}", $bindings);
+            [$after, $until] = self::countdownRange($bucket, $now);
+            $sql = implode(' and ', array_filter([$after ? 'p.expires_at > ?' : null, $until ? 'p.expires_at <= ?' : null]));
+            $query->selectRaw("sum(case when p.status = 'waiting' and {$sql} then 1 else 0 end) as left_{$bucket}", array_values(array_filter([$after, $until])));
         }
 
         return $query->get();
+    }
+
+    /**
+     * The expires_at range of a countdown bucket: after (exclusive) and until (inclusive), null for open-ended.
+     * The last day is open-ended, in case expiry_days was made shorter.
+     *
+     * @return array{0: ?Carbon, 1: ?Carbon}
+     */
+    public static function countdownRange(int|string $bucket, Carbon $now): array
+    {
+        $last = array_key_last(self::countdownDays());
+
+        return match (true) {
+            $bucket === 'overdue' => [null, $now->copy()],
+            $bucket === $last => [$now->copy()->addDays($bucket), null],
+            default => [$now->copy()->addDays($bucket), $now->copy()->addDays($bucket + 1)],
+        };
     }
 
     /** @return array<int|string, string> Each countdown bucket's label: 'overdue', then whole days left, 0 first. */

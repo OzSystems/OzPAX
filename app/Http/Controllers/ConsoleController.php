@@ -12,6 +12,7 @@ use App\Models\PassengerFlightHistory;
 use App\Services\ItineraryViability;
 use App\Services\PassengerOptions;
 use App\Support\Access;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -115,6 +116,33 @@ class ConsoleController extends Controller
         }
 
         return view('console.viability', ['report' => $viability->report()]);
+    }
+
+    /**
+     * A random waiting passenger on a route from the viability report's countdown, with that long left, shown with
+     * their options on the live map.
+     */
+    public function viabilityPassenger(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'from' => 'required|string|size:4',
+            'to' => 'required|string|size:4',
+            'days' => 'required|integer|min:0|max:'.(count(ItineraryViability::countdownDays()) - 2),
+        ]);
+        [$after, $until] = ItineraryViability::countdownRange((int) $data['days'], Carbon::now());
+
+        $id = Passenger::where('status', 'waiting')
+            ->whereNull('vatsim_event_id')
+            ->where('current_icao', strtoupper($data['from']))
+            ->where('destination_icao', strtoupper($data['to']))
+            ->when($after, fn ($q) => $q->where('expires_at', '>', $after))
+            ->when($until, fn ($q) => $q->where('expires_at', '<=', $until))
+            ->inRandomOrder()
+            ->value('id');
+
+        abort_if($id === null, 404, 'Nobody on that route has that long left any more.');
+
+        return redirect()->to(route('live')."#passenger={$id}&options");
     }
 
     /**

@@ -81,6 +81,7 @@ Route::middleware(['auth', 'throttle:120,1,console'])->prefix('console')->name('
     // OzPAX Console: View Reports
     Route::middleware('can:'.Access::VIEW_REPORTS)->group(function () {
         Route::get('/viability', [ConsoleController::class, 'viability'])->name('viability');
+        Route::get('/viability/passenger', [ConsoleController::class, 'viabilityPassenger'])->name('viability.passenger');
         Route::get('/visits', [ConsoleController::class, 'visits'])->name('visits');
         Route::get('/activity', [ActivityController::class, 'index'])->name('activity');
         Route::get('/changes', [ConsoleToolsController::class, 'changes'])->name('changes');

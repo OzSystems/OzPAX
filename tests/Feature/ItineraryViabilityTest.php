@@ -150,7 +150,29 @@ class ItineraryViabilityTest extends TestCase
         $this->assertSame('6+ days', $report['countdown_labels'][6]);
 
         $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/viability')
-            ->assertOk()->assertSee('Days until stranded')->assertSee('Under 1 day')->assertSee('Due at the next hourly check');
+            ->assertOk()->assertSee('Days until stranded')->assertSee('Under 1 day')->assertSee('Due at the next hourly check')
+            ->assertSee('Top routes running out of time');
+
+        // Top routes only for the first three days, by verdict
+        $this->assertSame([0, 1, 2], array_keys($report['countdown_routes']));
+        $this->assertSame([['from' => 'YMML', 'destination' => 'YSSY', 'passengers' => 1]], $report['countdown_routes'][0]['viable']);
+        $this->assertSame([['from' => 'YBRM', 'destination' => 'YMAY', 'passengers' => 1]], $report['countdown_routes'][1]['not_viable']);
+        $this->assertSame([], $report['countdown_routes'][2]['viable']);
+    }
+
+    public function test_a_countdown_route_opens_a_random_passenger_with_that_long_left_on_the_map(): void
+    {
+        $soon = $this->passenger('YBRM', 'YMAY');
+        $soon->update(['expires_at' => now()->addHours(5)]);
+        $this->passenger('YBRM', 'YMAY')->update(['expires_at' => now()->addHours(30)]);
+
+        $this->get('/console/viability/passenger?from=YBRM&to=YMAY&days=0')->assertRedirect('/auth/sso/login');
+
+        $user = $this->user([Access::VIEW_REPORTS]);
+        $this->actingAs($user)->get('/console/viability/passenger?from=YBRM&to=YMAY&days=0')
+            ->assertRedirect(route('live')."#passenger={$soon->id}&options");
+        $this->actingAs($user)->get('/console/viability/passenger?from=YBRM&to=YMAY&days=2')->assertNotFound();
+        $this->actingAs($user)->get('/console/viability/passenger?from=YBRM&to=YMAY')->assertSessionHasErrors('days');
     }
 
     public function test_the_report_page_is_behind_the_console_attribute(): void

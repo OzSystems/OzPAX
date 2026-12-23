@@ -1000,9 +1000,9 @@ function passengerDetailHtml(d) {
 
 function selectPassenger(id) {
     const panel = document.getElementById('passenger-panel');
-    if (!panel) return;
+    if (!panel) return Promise.resolve();
 
-    fetchJson(passengerDetailUrl(id)).then((detail) => {
+    return fetchJson(passengerDetailUrl(id)).then((detail) => {
         manifestTableState = null;
         panel.innerHTML = passengerDetailHtml(detail);
         panel.hidden = false;
@@ -1821,11 +1821,14 @@ export async function mount(context) {
         if (!document.hidden) refresh();
     }, { signal: ctx.signal });
 
-    // A passenger linked from the console (live#passenger=123)
-    const linked = /^#passenger=(\d+)$/.exec(window.location.hash);
+    // A passenger linked from the console (live#passenger=123), with their options on show (live#passenger=123&options)
+    const linked = /^#passenger=(\d+)(&options)?$/.exec(window.location.hash);
 
     refresh().then(() => {
-        if (linked) selectPassenger(linked[1]);
+        if (!linked) return;
+        selectPassenger(linked[1]).then(() => {
+            if (linked[2]) showPassengerOptions(linked[1]);
+        });
     });
     ctx.every(refresh, POLL_MS);
     ctx.every(glide, GLIDE_TICK_MS);

@@ -44,6 +44,8 @@
             main { padding: 24px 0 64px; }
             h2 { margin: 32px 0 10px; font-size: 18px; color: var(--ink); }
             h2:first-child { margin-top: 0; }
+            h3 { margin: 22px 0 8px; font-size: 15px; color: var(--ink); }
+            .countdown-routes td { vertical-align: top; }
             .card { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 14px 16px; }
             .muted { color: var(--muted); }
             .mono { font-family: var(--mono); font-size: 13px; }

@@ -128,6 +128,40 @@
                     </tbody>
                 </table>
             </div>
+
+            <h3>Top routes running out of time</h3>
+            <p class="muted">The {{ \App\Services\ItineraryViability::COUNTDOWN_TOP_ROUTES }} routes with the most waiting passengers in each of the first {{ count($report['countdown_routes']) }} days. Click one to open a random passenger on it, with their options on the live map.</p>
+            <div class="table-scroll">
+                <table class="countdown-routes">
+                    <thead>
+                        <tr>
+                            <th>Time left</th>
+                            @foreach ($verdictLabels as $verdict => $label)
+                                <th><span class="pill {{ $verdictPills[$verdict] }}">{{ $label }}</span></th>
+                            @endforeach
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($report['countdown_routes'] as $days => $byVerdict)
+                            <tr>
+                                <td><strong>{{ $report['countdown_labels'][$days] }}</strong></td>
+                                @foreach (array_keys($verdictLabels) as $verdict)
+                                    <td>
+                                        @forelse ($byVerdict[$verdict] as $route)
+                                            <div>
+                                                <a class="mono" href="{{ route('console.viability.passenger', ['from' => $route['from'], 'to' => $route['destination'], 'days' => $days]) }}" target="_blank" rel="noopener">{{ $route['from'] }} → {{ $route['destination'] }}</a>
+                                                <span class="muted">· {{ number_format($route['passengers']) }}</span>
+                                            </div>
+                                        @empty
+                                            <span class="muted">None</span>
+                                        @endforelse
+                                    </td>
+                                @endforeach
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
         @endif
 
         <h2>Why</h2>
