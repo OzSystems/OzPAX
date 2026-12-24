@@ -39,4 +39,5 @@ Schedule::command('model:prune', ['--model' => [BoardingDecision::class, Passeng
 
 // The copy of OzSystems' accounts (App\Services\OzSystems\Members), as on OzServer. Where nothing runs
 // the scheduler, EnsureOzSystemsSession refreshes it after a page instead, once it is five minutes old.
-Schedule::command('ozsystems:sync')->everyFiveMinutes()->when(fn () => OzSystemsClient::connected());
+// At :02, :07, ...: each site syncs in its own minute (OzBays 1, OzPAX 2, OzServer 4), so OzSystems never gets all three at once
+Schedule::command('ozsystems:sync')->cron('2-59/5 * * * *')->withoutOverlapping()->when(fn () => OzSystemsClient::connected());
