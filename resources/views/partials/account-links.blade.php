@@ -12,6 +12,7 @@
                 <a href="{{ route($route) }}" @if (request()->routeIs($route)) aria-current="page" @endif>{{ $label }}</a>
             @endforeach
             <hr>
+            <a href="{{ config('ozsystems.url') }}/profile">OzSystems Profile</a>
             <a href="{{ route('auth.logout') }}">Log out</a>
         </div>
     </details>

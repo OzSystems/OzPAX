@@ -66,7 +66,7 @@ class AuthTest extends TestCase
         $this->get('/auth/ozsystems/callback?'.http_build_query(['code' => 'the-code', 'state' => $query['state']]))
             ->assertRedirect('/dashboard');
         $this->assertAuthenticated();
-        $this->get('/dashboard')->assertOk()->assertSee("G'day, Test", false)->assertSee('Log out')->assertSee('My stats')->assertSee('Plan a flight');
+        $this->get('/dashboard')->assertOk()->assertSee("G'day, Test", false)->assertSee('Log out')->assertSee('href="https://ozsystems.example.test/profile">OzSystems Profile</a>', false)->assertSee('My stats')->assertSee('Plan a flight');
         $this->get('/my-stats?year=2025')->assertRedirect('/dashboard/stats?year=2025');
 
         Http::assertSent(fn (Request $request) => $request->url() === 'https://ozsystems.example.test/oauth/token'
