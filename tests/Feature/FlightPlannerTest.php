@@ -117,6 +117,33 @@ class FlightPlannerTest extends TestCase
         $this->artisan('passengers:reset', ['before' => 'not a date'])->assertFailed();
     }
 
+    public function test_the_bot_reads_the_top_flights_with_its_token(): void
+    {
+        $this->flights('YSSY', 'YMML', 20);
+        $this->flights('YSSY', 'YBBN', 20);
+        $this->waiting('YSSY', 'YMML', 4);
+        $this->waiting('YSSY', 'YBBN', 6);
+
+        $this->getJson('/api/v1/plan-flight')->assertNotFound(); // off without a token
+
+        config(['services.bot.token' => 'bot_key']);
+        $this->getJson('/api/v1/plan-flight')->assertUnauthorized();
+        $this->getJson('/api/v1/plan-flight', ['Authorization' => 'Bearer wrong'])->assertUnauthorized();
+
+        $response = $this->getJson('/api/v1/plan-flight?aircraft=c208&limit=1', ['Authorization' => 'Bearer bot_key'])->assertOk();
+
+        $response->assertJsonPath('seats', 9)
+            ->assertJsonPath('aircraft.icao', 'C208')
+            ->assertJsonCount(1, 'routes')
+            ->assertJsonPath('routes.0.dep', 'YSSY')
+            ->assertJsonPath('routes.0.arr', 'YBBN')
+            ->assertJsonPath('routes.0.estimate', 6);
+        $this->assertStringEndsWith('/dashboard/plan-flight?aircraft=C208', $response->json('plan_url'));
+        $this->assertArrayNotHasKey('vias', $response->json('routes.0'));
+
+        $this->getJson('/api/v1/plan-flight?dep=not-an-icao', ['Authorization' => 'Bearer bot_key'])->assertUnprocessable();
+    }
+
     private function flights(string $a, string $b, int $count): void
     {
         $rows = [];

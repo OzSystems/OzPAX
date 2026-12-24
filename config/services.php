@@ -50,4 +50,10 @@ return [
         'token' => env('OZPAX_ROUNDUP_TOKEN'),
     ],
 
+    // The bearer token the OzSystems bot sends for /api/v1/plan-flight, for its /flight command. Unset turns the
+    // endpoint off. The same value goes in the bot's OZPAX_BOT_TOKEN.
+    'bot' => [
+        'token' => env('OZPAX_BOT_TOKEN'),
+    ],
+
 ];
