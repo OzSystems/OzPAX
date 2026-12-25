@@ -140,7 +140,7 @@
         </main>
 
         <footer>
-            &copy; Joshua Micallef, {{ date('Y') }} &middot; OzPax, an <a href="https://ozsystems.org">OzSystems</a> project &middot; <a href="{{ route('credits') }}">Credits</a>
+            &copy; Joshua Micallef, {{ date('Y') }} &middot; OzPax{{ ($version = \App\Support\SiteVersion::current()) ? " v{$version}" : '' }}, an <a href="https://ozsystems.org">OzSystems</a> project &middot; <a href="{{ route('credits') }}">Credits</a>
         </footer>
     </body>
 </html>

@@ -39,6 +39,12 @@ return [
         'token' => env('MAPBOX_TOKEN'),
     ],
 
+    // VATSIM's datafeed as OzSystems saves it (App\Services\VatsimFeed). Unset, or out of date: this site downloads
+    // its own.
+    'vatsim' => [
+        'feed_file' => env('VATSIM_FEED_FILE'),
+    ],
+
     'airlabs' => [
         'key' => env('AIRLABS_API'),
     ],
@@ -50,10 +56,16 @@ return [
         'token' => env('OZPAX_ROUNDUP_TOKEN'),
     ],
 
-    // The bearer token the OzSystems bot sends for /api/v1/plan-flight, for its /flight command. Unset turns the
-    // endpoint off. The same value goes in the bot's OZPAX_BOT_TOKEN.
+    // The bearer token the OzSystems bot sends for /api/v1/plan-flight (its /flight command) and
+    // /api/v1/pilot-stats (/stats). Unset turns both off. The same value goes in the bot's OZPAX_BOT_TOKEN.
     'bot' => [
         'token' => env('OZPAX_BOT_TOKEN'),
+    ],
+
+    // The bearer token the discord-notify GitHub Action sends the site's version with (/api/v1/version). Unset turns
+    // the endpoint off. The same value goes in the repository's VERSION_TOKEN secret.
+    'version' => [
+        'token' => env('VERSION_TOKEN'),
     ],
 
 ];

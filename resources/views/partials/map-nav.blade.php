@@ -1,9 +1,12 @@
-{{-- The bar across the top of every map page: home, the four maps, and the account links. --}}
+{{-- The bar across the top of every map page: home, the version, the four maps, and the account links. --}}
 <nav id="map-nav" aria-label="Maps">
     <a class="brand glass" href="{{ route('welcome') }}" aria-label="OzPax home">
         @include('partials.brand-mark', ['on' => 'dark'])
         <span class="word">OzPax</span>
     </a>
+    @if ($version = \App\Support\SiteVersion::current())
+        <span class="version glass">v{{ $version }}</span>
+    @endif
     <div class="links glass">
         @foreach (['live' => 'Live', 'past-flights' => 'All history', 'recent' => 'Last 8 weeks', 'heatmap' => 'Heatmap'] as $name => $label)
             <a href="{{ route($name) }}" data-view="{{ $name }}" @if (request()->routeIs($name)) class="active" aria-current="page" @endif>

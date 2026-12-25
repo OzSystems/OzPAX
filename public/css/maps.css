@@ -296,6 +296,14 @@ table.top-airports tr:hover td {
     height: 30px;
 }
 
+#map-nav .version {
+    padding: 7px 11px;
+    border-radius: 999px;
+    color: var(--muted);
+    font: 600 12px/1 var(--sans);
+    white-space: nowrap;
+}
+
 #map-nav .links {
     display: flex;
     gap: 2px;
