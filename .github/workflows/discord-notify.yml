@@ -1,0 +1,66 @@
+name: 📣 OzPAX - Discord Notification & Version
+
+# When a pull request with the discord-notify label is merged into main, the version in its title (e.g. "OzPax Updates
+# - V0.2.0") becomes the one in the website's footer and on the maps, and the pull request is posted to Discord.
+#
+# Secrets: APP_URL (the website, no trailing slash), VERSION_TOKEN (the same as in the website's .env) and
+# CHANGES_WEBHOOK (the Discord channel's webhook).
+on:
+  pull_request_target:
+    branches:
+      - main
+    types:
+      - closed
+
+permissions: {}
+
+jobs:
+  if_merged:
+    name: 📣 Notify
+    if: ${{ github.event.pull_request.merged == true && contains(github.event.pull_request.labels.*.name, 'discord-notify') }}
+    runs-on: ubuntu-latest
+    env:
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      PR_BODY: ${{ github.event.pull_request.body }}
+    steps:
+      - name: ⏳ Wait 5 minutes for the server upload
+        run: sleep 300
+
+      # Before Discord, so running a failed job again doesn't post there twice
+      - name: 🔢 Set the website's version
+        env:
+          VERSION_TOKEN: ${{ secrets.VERSION_TOKEN }}
+          APP_URL: ${{ secrets.APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$VERSION_TOKEN" ]; then
+            echo "::error::The APP_URL and VERSION_TOKEN secrets must both be set."
+            exit 1
+          fi
+
+          response=$(jq -n --arg title "$PR_TITLE" '{title: $title}' \
+            | curl -sS --fail-with-body -X POST "$APP_URL/api/v1/version" \
+              -H "Authorization: Bearer $VERSION_TOKEN" \
+              -H "Content-Type: application/json" \
+              -H "Accept: application/json" \
+              --data-binary @-) || { echo "$response"; exit 1; }
+
+          version=$(jq -r '.version // empty' <<< "$response")
+          if [ -z "$version" ]; then
+            echo "::warning::No version (like V0.2.0) in the title, so the website keeps showing the last one."
+          else
+            echo "The website now shows v$version."
+          fi
+
+      - name: 💬 Discord notification
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.CHANGES_WEBHOOK }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK" ]; then
+            echo "::error::The CHANGES_WEBHOOK secret is not set."
+            exit 1
+          fi
+
+          # Discord takes 2000 characters at most
+          jq -n --arg title "$PR_TITLE" --arg body "$PR_BODY" \
+            '{content: ("# " + $title + "\n" + $body | if length > 2000 then .[:1997] + "..." else . end)}' \
+            | curl -sS --fail-with-body -X POST "$DISCORD_WEBHOOK" -H "Content-Type: application/json" --data-binary @-

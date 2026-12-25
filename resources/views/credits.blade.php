@@ -219,7 +219,7 @@
 
         <footer>
             &copy; Joshua Micallef, {{ date('Y') }} <br>
-            OzPax, an <a href="https://ozsystems.org">OzSystems</a> project <br>
+            OzPax{{ ($version = \App\Support\SiteVersion::current()) ? " v{$version}" : '' }}, an <a href="https://ozsystems.org">OzSystems</a> project <br>
             <a href="{{ route('credits') }}">Credits</a> <br>
         </footer>
     </body>

@@ -2,29 +2,16 @@
 
 namespace App\Services;
 
-use GuzzleHttp\Client;
-use Illuminate\Support\Facades\Cache;
+use RuntimeException;
 
 class VatsimClient
 {
+    public function __construct(private VatsimFeed $feed) {}
+
+    /** @throws RuntimeException if the feed can't be had, so it is never taken for a network with nobody on it */
     public function getData(): ?object
     {
-        // The datafeed is a multi-MB JSON blob - cache it on the file store
-        // regardless of the app's default CACHE_STORE, since a database
-        // cache backend (MySQL etc.) can reject it via max_allowed_packet.
-        return Cache::store('file')->remember('vatsim.datafeed', 15, function () {
-            $client = new Client;
-            $statusResponse = $client->get('https://status.vatsim.net/status.json');
-            $dataUrl = json_decode($statusResponse->getBody())->data->v3[0];
-
-            $response = $client->get($dataUrl);
-
-            if ($response->getStatusCode() === 200) {
-                return json_decode($response->getBody());
-            }
-
-            return null;
-        });
+        return $this->feed->get();
     }
 
     /**
