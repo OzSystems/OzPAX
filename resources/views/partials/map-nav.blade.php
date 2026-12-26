@@ -4,9 +4,7 @@
         @include('partials.brand-mark', ['on' => 'dark'])
         <span class="word">OzPax</span>
     </a>
-    @if ($version = \App\Support\SiteVersion::current())
-        <span class="version glass">v{{ $version }}</span>
-    @endif
+    <span class="version glass">v{{ config('app.version') }}</span>
     <div class="links glass">
         @foreach (['live' => 'Live', 'past-flights' => 'All history', 'recent' => 'Last 8 weeks', 'heatmap' => 'Heatmap'] as $name => $label)
             <a href="{{ route($name) }}" data-view="{{ $name }}" @if (request()->routeIs($name)) class="active" aria-current="page" @endif>

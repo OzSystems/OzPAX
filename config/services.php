@@ -62,10 +62,4 @@ return [
         'token' => env('OZPAX_BOT_TOKEN'),
     ],
 
-    // The bearer token the discord-notify GitHub Action sends the site's version with (/api/v1/version). Unset turns
-    // the endpoint off. The same value goes in the repository's VERSION_TOKEN secret.
-    'version' => [
-        'token' => env('VERSION_TOKEN'),
-    ],
-
 ];
