@@ -19,9 +19,12 @@ const LAYER_SETTINGS_KEY = 'ozpax-live-layers';
 const LAYERS_OPEN_KEY = 'ozpax-live-layers-open';
 
 // Between polls aircraft glide on along their heading at their groundspeed,
-// never further than the cap below past their last real position.
+// never further than the cap below past their last real position. A position
+// is already up to a minute or so old when it gets here (VATSIM's own delay,
+// then the polls), so the glide starts from when it was sent, not received.
 const GLIDE_TICK_MS = 250;
-const GLIDE_MAX_SECONDS = 45;
+const GLIDE_MAX_SECONDS = 90;
+const DELAYED_AFTER_SECONDS = 150; // positions older than this: say so
 
 let map;
 let ctx;
@@ -35,7 +38,8 @@ let moreStatsHours = 24; // 24 hours or 7 days (168)
 let liveEvents = []; // VATSIM events and their passengers (MapController::liveEvents)
 const eventTripsOpen = new Map(); // event id -> trip list open, once the viewer has toggled it
 let selection = null; // { type: 'airport', icao } | { type: 'aircraft', callsign } | { type: 'passenger', detail } | { type: 'options', detail, options }
-let polledAt = performance.now();
+let polledAt = performance.now(); // when the positions are from, on this browser's clock
+let delayedShown = null; // what the delay notice says now
 let polledFlights = []; // the last poll's airborne features, the glide's starting points
 
 // Aircraft are blues, kept apart from the airport tier colours: carrying
@@ -360,6 +364,32 @@ function moveAlong([lng, lat], headingDeg, nm) {
     const l2 = lng * rad + Math.atan2(Math.sin(h) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
 
     return [l2 / rad, p2 / rad];
+}
+
+// The live flights, with how many seconds old their positions are. Told from the server's clock (X-Served-At), as the
+// viewer's may be wrong.
+async function fetchFlights() {
+    const res = await fetch(LIVE_FLIGHTS_URL);
+    if (!res.ok) throw new Error(`${LIVE_FLIGHTS_URL}: ${res.status}`);
+    const flights = await res.json();
+    const servedAt = Number(res.headers.get('X-Served-At'));
+    const age = flights.positions_at && servedAt ? Math.max(0, servedAt - flights.positions_at) : 0;
+
+    return { flights, from: performance.now() - age * 1000 };
+}
+
+// Says so when positions have stopped coming, rather than passing old ones off as live.
+function showDelay() {
+    const notice = document.getElementById('live-delay');
+    if (!notice) return;
+
+    const seconds = (performance.now() - polledAt) / 1000;
+    const text = seconds > DELAYED_AFTER_SECONDS ? `Live positions are delayed: these are ${Math.floor(seconds / 60)} min old` : '';
+    if (text === delayedShown) return;
+
+    delayedShown = text;
+    notice.textContent = text;
+    notice.hidden = text === '';
 }
 
 function glide() {
@@ -1785,10 +1815,10 @@ export async function mount(context) {
         if (document.hidden || refreshing) return;
         refreshing = true;
 
-        let flights, airports, passengers, events;
+        let flights, from, airports, passengers, events;
         try {
-            [flights, airports, passengers, events] = await Promise.all([
-                fetchJson(LIVE_FLIGHTS_URL),
+            [{ flights, from }, airports, passengers, events] = await Promise.all([
+                fetchFlights(),
                 fetchJson(LIVE_AIRPORTS_URL),
                 fetchJson(LIVE_PASSENGERS_URL),
                 fetchJson(LIVE_EVENTS_URL).catch(() => ({ events: [] })),
@@ -1802,12 +1832,13 @@ export async function mount(context) {
 
         groundFlights = flights.features.filter((f) => f.properties.status === 'on_ground');
         polledFlights = flights.features.filter((f) => f.properties.status !== 'on_ground');
-        polledAt = performance.now();
+        polledAt = from;
         flightsData = { ...flights, features: polledFlights };
         airportsData = attachLatProperty(mergeAirportPassengers(airports, passengers));
         liveEvents = events?.events ?? [];
 
         map.getSource('live-flights')?.setData(flightsData);
+        glide();
         map.getSource('airports')?.setData(airportsData);
 
         applySelection();
@@ -1832,4 +1863,5 @@ export async function mount(context) {
     });
     ctx.every(refresh, POLL_MS);
     ctx.every(glide, GLIDE_TICK_MS);
+    ctx.every(showDelay, 1000);
 }

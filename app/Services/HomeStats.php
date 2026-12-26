@@ -46,11 +46,11 @@ class HomeStats
         return [
             'generated_at' => $now,
             'live' => [
-                'flights' => FlightSession::where('relevant', true)->count(),
-                'airborne' => FlightSession::where('relevant', true)->where('status', 'airborne')->count(),
+                'flights' => FlightSession::onNetwork()->where('relevant', true)->count(),
+                'airborne' => FlightSession::onNetwork()->where('relevant', true)->where('status', 'airborne')->count(),
                 'waiting' => Passenger::where('status', 'waiting')->count(),
                 'on_board' => Passenger::where('status', 'boarded')->count(),
-                'pilots' => FlightSession::where('relevant', true)->distinct()->count('cid'),
+                'pilots' => FlightSession::onNetwork()->where('relevant', true)->distinct()->count('cid'),
             ],
             'flights' => $figures(fn (?Carbon $since) => Flight::when($since, fn ($q) => $q->where('departed_at', '>=', $since))->count()),
             'passengers' => $figures(fn (?Carbon $since) => Passenger::when($since, fn ($q) => $q->where('generated_at', '>=', $since))->count()) + [

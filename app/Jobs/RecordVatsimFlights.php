@@ -23,6 +23,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class RecordVatsimFlights implements ShouldQueue
 {
@@ -30,6 +31,9 @@ class RecordVatsimFlights implements ShouldQueue
 
     /** When the VATSIM feed was last read - the console activity page's heartbeat for the scheduler and queue. */
     public const LAST_RUN_KEY = 'record-vatsim-flights:last-run';
+
+    /** The last poll that got through everyone: when it was, and when its positions are from (FlightSession::onNetwork, the live map). */
+    public const LAST_POLL_KEY = 'record-vatsim-flights:last-poll';
 
     public $timeout = 60;
 
@@ -83,11 +87,40 @@ class RecordVatsimFlights implements ShouldQueue
 
         $now = Carbon::now('UTC');
 
+        $firstError = null;
+
         foreach ($pilots as $pilot) {
-            $this->processPilot($pilot, $vatpacIcaos, $airportRecords, $router, $resolvedThisRun, $knownAircraftTypes, $airlabsClient, $firBoundaries, $boardingEngine, $aircraftDb, $now);
+            // One pilot who can't be read must not leave everyone after them where they were
+            try {
+                $this->processPilot($pilot, $vatpacIcaos, $airportRecords, $router, $resolvedThisRun, $knownAircraftTypes, $airlabsClient, $firBoundaries, $boardingEngine, $aircraftDb, $now);
+            } catch (Throwable $e) {
+                $firstError ??= $e;
+                $callsign = $pilot->callsign ?? 'unknown';
+                if (Cache::add("record-vatsim-flights:failed:{$callsign}", true, now()->addHour())) {
+                    Log::error("RecordVatsimFlights: could not record {$callsign}: {$e->getMessage()}", ['exception' => $e]);
+                }
+            }
         }
 
+        // Nobody could be recorded: not one pilot's fault, and not an empty network
+        if ($firstError !== null && FlightSession::where('last_seen_at', '>=', $now->toDateTimeString())->doesntExist()) {
+            throw $firstError;
+        }
+
+        Cache::forever(self::LAST_POLL_KEY, [
+            'at' => $now->toDateTimeString(),
+            'positions_at' => $this->positionsFrom($pilots, $now),
+        ]);
+
         $this->pruneDisconnected($boardingEngine, $now);
+    }
+
+    /** When VATSIM last heard from anyone in this feed, which is when the feed is from: a unix time. */
+    private function positionsFrom(array $pilots, Carbon $now): int
+    {
+        $latest = max([0, ...array_map(fn ($pilot) => (int) strtotime($pilot->last_updated ?? ''), $pilots)]);
+
+        return $latest > 0 ? min($latest, $now->getTimestamp()) : $now->getTimestamp();
     }
 
     private function processPilot(

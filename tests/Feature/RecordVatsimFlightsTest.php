@@ -11,6 +11,7 @@ use App\Models\Passenger;
 use App\Models\PassengerEvent;
 use App\Models\PassengerFlightHistory;
 use App\Services\VatsimClient;
+use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -222,5 +223,78 @@ class RecordVatsimFlightsTest extends TestCase
         $this->artisan('flights:remove-implausible')->assertSuccessful();
         $this->assertEqualsCanonicalizing([$real->id, $carried->id], Flight::pluck('id')->all());
         $this->assertNull(Flight::find($bogus->id));
+    }
+
+    /** The callsigns the live map shows. */
+    private function onTheMap(): array
+    {
+        return collect($this->getJson('/flights/live/flights')->assertOk()->json('features'))->pluck('properties.callsign')->sort()->values()->all();
+    }
+
+    public function test_a_pilot_who_left_the_network_is_off_the_map_at_once_but_keeps_their_passengers(): void
+    {
+        $passenger = $this->airborneWithPassenger();
+        $this->assertSame(['QFA401'], $this->onTheMap());
+
+        $this->offline();
+
+        $this->assertSame([], $this->onTheMap());
+        $this->assertSame([], $this->getJson('/flights/live/airports')->assertOk()->json('features'));
+        $this->assertSame('boarded', $passenger->fresh()->status);
+
+        $this->poll('YSSY', 300, logon: '2026-12-08 09:04:00');
+
+        $this->assertSame(['QFA401'], $this->onTheMap());
+        $this->assertSame('boarded', $passenger->fresh()->status);
+    }
+
+    public function test_a_pilot_who_refiles_outside_australia_is_off_the_map(): void
+    {
+        $this->poll('YSSY', 300);
+        $this->poll('YSSY', 300, dep: 'EGLL', arr: 'KJFK');
+
+        $this->assertSame([], $this->onTheMap());
+    }
+
+    public function test_one_pilot_who_can_not_be_read_does_not_stop_the_others(): void
+    {
+        $this->poll('YSSY', 300);
+        $good = $this->pilots[0];
+        $bad = clone $good;
+        $bad->cid = 7654321;
+        $bad->callsign = 'BAD1';
+        $bad->logon_time = 'not a time';
+        $good->latitude = -35.5;
+        $this->pilots = [$bad, $good];
+
+        app()->call([new RecordVatsimFlights, 'handle']);
+
+        $this->assertSame(['QFA401'], $this->onTheMap());
+        $this->assertEquals(-35.5, FlightSession::sole()->lat);
+    }
+
+    public function test_a_poll_nobody_could_be_recorded_in_fails_and_leaves_the_map_as_it_was(): void
+    {
+        $this->poll('YSSY', 300);
+        $this->pilots[0]->logon_time = 'not a time';
+
+        try {
+            app()->call([new RecordVatsimFlights, 'handle']);
+            $this->fail('An empty poll was taken as good');
+        } catch (InvalidFormatException) {
+        }
+
+        $this->assertSame(['QFA401'], $this->onTheMap());
+    }
+
+    public function test_the_map_is_told_when_the_positions_are_from(): void
+    {
+        $this->poll('YSSY', 300);
+        $this->pilots[0]->last_updated = '2026-12-08T09:00:40.1234567Z';
+        app()->call([new RecordVatsimFlights, 'handle']);
+
+        $this->getJson('/flights/live/flights')->assertOk()
+            ->assertHeader('X-Served-At', (string) now()->getTimestamp())
+            ->assertJsonPath('positions_at', Carbon::parse('2026-12-08 09:00:40')->getTimestamp());
     }
 }

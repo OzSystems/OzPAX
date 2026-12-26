@@ -32,7 +32,7 @@
                             @elseif ($job['last'])
                                 @if ($job['late'])
                                     <span class="pill bad">Late</span>
-                                @elseif ($job['level'] === 'error')
+                                @elseif ($job['failed'])
                                     <span class="pill bad">Failed</span>
                                 @else
                                     <span class="pill good">On time</span>
@@ -44,7 +44,9 @@
                         </td>
                         <td>
                             @if ($job['message'])
-                                @if ($job['level'] !== 'info')<span class="pill {{ $levelPill[$job['level']] ?? 'quiet' }}">{{ $job['level'] }}</span>@endif
+                                @if ($job['level'] === 'error' && ! $job['failed'])
+                                    <span class="pill quiet" title="{{ $job['said']->format('j M Y H:i:s') }}Z">old error, {{ $job['said']->diffForHumans() }}</span>
+                                @elseif ($job['level'] !== 'info')<span class="pill {{ $levelPill[$job['level']] ?? 'quiet' }}">{{ $job['level'] }}</span>@endif
                                 {{ \Illuminate\Support\Str::limit($job['message'], 140) }}
                             @else
                                 <span class="muted">—</span>

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\CalculateAirportTiers;
+use App\Jobs\RecordVatsimFlights;
 use App\Models\AircraftType;
 use App\Models\Airport;
 use App\Models\Flight;
@@ -73,7 +74,9 @@ class MapController extends Controller
     public function liveFlights()
     {
         // On-ground sessions too, not just airborne ones.
-        return $this->cachedJson('flights', self::LIVE_CACHE_SECONDS, fn () => $this->buildLiveFlights());
+        // The server's time, outside the shared answer: with positions_at it tells the map how old the positions are
+        return $this->cachedJson('flights', self::LIVE_CACHE_SECONDS, fn () => $this->buildLiveFlights())
+            ->header('X-Served-At', (string) now()->getTimestamp());
     }
 
     /**
@@ -82,7 +85,7 @@ class MapController extends Controller
      */
     private function buildLiveFlights(): array
     {
-        $sessions = FlightSession::whereIn('status', ['airborne', 'on_ground'])
+        $sessions = FlightSession::onNetwork()->whereIn('status', ['airborne', 'on_ground'])
             ->whereNotNull('lat')
             ->whereNotNull('lon')
             ->get(['id', 'callsign', 'dep', 'arr', 'aircraft_icao', 'altitude', 'groundspeed', 'heading', 'lat', 'lon', 'status', 'connected_on_ground']);
@@ -123,7 +126,12 @@ class MapController extends Controller
             ];
         })->values();
 
-        return ['type' => 'FeatureCollection', 'features' => $features];
+        return [
+            'type' => 'FeatureCollection',
+            // When the positions are from, so the map can move aircraft on from there and say when they've stopped coming
+            'positions_at' => Cache::get(RecordVatsimFlights::LAST_POLL_KEY)['positions_at'] ?? null,
+            'features' => $features,
+        ];
     }
 
     /**
@@ -164,8 +172,8 @@ class MapController extends Controller
 
     private function buildLiveAirports(): JsonResponse
     {
-        $depCounts = FlightSession::whereNotNull('dep')->select('dep', DB::raw('count(*) as cnt'))->groupBy('dep')->pluck('cnt', 'dep');
-        $arrCounts = FlightSession::whereNotNull('arr')->select('arr', DB::raw('count(*) as cnt'))->groupBy('arr')->pluck('cnt', 'arr');
+        $depCounts = FlightSession::onNetwork()->whereNotNull('dep')->select('dep', DB::raw('count(*) as cnt'))->groupBy('dep')->pluck('cnt', 'dep');
+        $arrCounts = FlightSession::onNetwork()->whereNotNull('arr')->select('arr', DB::raw('count(*) as cnt'))->groupBy('arr')->pluck('cnt', 'arr');
         $paxIcaos = Passenger::where('status', 'waiting')->distinct()->pluck('current_icao');
 
         return $this->airportFeatureCollection($depCounts, $arrCounts, $paxIcaos);

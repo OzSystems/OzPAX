@@ -100,6 +100,27 @@ class ActivityLogTest extends TestCase
         $page->assertSeeText('Failed')->assertSeeText("Doesn't report here", false);
     }
 
+    public function test_a_failure_shows_until_the_feed_is_read_again(): void
+    {
+        $reader = $this->user([Access::VIEW_REPORTS]);
+        $feed = fn ($page) => $page->viewData('health')['RecordVatsimFlights|* * * * *'];
+
+        // Read, and then a run that failed
+        Cache::put(RecordVatsimFlights::LAST_RUN_KEY, now()->subSeconds(15)->toIso8601String());
+        ActivityLog::record('RecordVatsimFlights', 'Failed: could not connect', [], 'error');
+
+        $page = $this->actingAs($reader)->get('/console/activity')->assertOk()->assertSeeText('could not connect')->assertDontSeeText('old error');
+        $this->assertTrue($feed($page)['failed']);
+
+        // Read again since: on time, with the error marked as an old one
+        Carbon::setTestNow(now()->addMinutes(10));
+        Cache::put(RecordVatsimFlights::LAST_RUN_KEY, now()->subSeconds(5)->toIso8601String());
+
+        $page = $this->actingAs($reader)->get('/console/activity')->assertOk()->assertSeeText('old error, 10 minutes ago')->assertSeeText('On time');
+        $this->assertFalse($feed($page)['failed']);
+        $this->assertFalse($feed($page)['late']);
+    }
+
     public function test_a_code_filed_as_digits_is_still_compared_as_text(): void
     {
         Airport::create(['icao' => 'YSSY', 'name' => 'Sydney', 'lat' => -33.9, 'lon' => 151.1, 'is_vatpac' => true, 'tier' => 1]);
