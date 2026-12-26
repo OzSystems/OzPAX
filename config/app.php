@@ -13,7 +13,11 @@ return [
     |
     */
 
-    'name' => env('APP_NAME', 'Laravel'),
+    'name' => env('APP_NAME', 'OzPAX'),
+
+    // The site's version, shown in the footers and on the maps. Change it here for each release, to match the V0.2.2 in
+    // the pull request's title.
+    'version' => '0.2.2',
 
     /*
     |--------------------------------------------------------------------------

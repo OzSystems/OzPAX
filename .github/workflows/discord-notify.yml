@@ -1,10 +1,9 @@
-name: 📣 OzPAX - Discord Notification & Version
+name: 📣 OzPAX - Discord Notification
 
-# When a pull request with the discord-notify label is merged into main, the version in its title (e.g. "OzPax Updates
-# - V0.2.0") becomes the one in the website's footer and on the maps, and the pull request is posted to Discord.
+# When a pull request with the discord-notify label is merged into main, its title and description are posted to Discord,
+# five minutes later so the server upload is done. The version on the website is in config/app.php.
 #
-# Secrets: APP_URL (the website, no trailing slash), VERSION_TOKEN (the same as in the website's .env) and
-# CHANGES_WEBHOOK (the Discord channel's webhook).
+# Secret: CHANGES_WEBHOOK (the Discord channel's webhook).
 on:
   pull_request_target:
     branches:
@@ -25,31 +24,6 @@ jobs:
     steps:
       - name: ⏳ Wait 5 minutes for the server upload
         run: sleep 300
-
-      # Before Discord, so running a failed job again doesn't post there twice
-      - name: 🔢 Set the website's version
-        env:
-          VERSION_TOKEN: ${{ secrets.VERSION_TOKEN }}
-          APP_URL: ${{ secrets.APP_URL }}
-        run: |
-          if [ -z "$APP_URL" ] || [ -z "$VERSION_TOKEN" ]; then
-            echo "::error::The APP_URL and VERSION_TOKEN secrets must both be set."
-            exit 1
-          fi
-
-          response=$(jq -n --arg title "$PR_TITLE" '{title: $title}' \
-            | curl -sS --fail-with-body -X POST "$APP_URL/api/v1/version" \
-              -H "Authorization: Bearer $VERSION_TOKEN" \
-              -H "Content-Type: application/json" \
-              -H "Accept: application/json" \
-              --data-binary @-) || { echo "$response"; exit 1; }
-
-          version=$(jq -r '.version // empty' <<< "$response")
-          if [ -z "$version" ]; then
-            echo "::warning::No version (like V0.2.0) in the title, so the website keeps showing the last one."
-          else
-            echo "The website now shows v$version."
-          fi
 
       - name: 💬 Discord notification
         env:
