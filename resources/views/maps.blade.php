@@ -14,6 +14,7 @@
 
         @include('partials.map-nav')
 
+        <div id="live-delay" class="glass" role="status" hidden></div>
         <div id="stats"></div>
         <div id="travelled-panel">
             <div class="panel-header-row" id="travelled-panel-toggle">

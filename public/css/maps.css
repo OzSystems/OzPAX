@@ -54,6 +54,24 @@ html, body {
     font: 13px/1.5 var(--sans);
 }
 
+/* Live map only: positions have stopped coming (live.js, showDelay) */
+#live-delay {
+    position: fixed;
+    top: 76px;
+    left: 50%;
+    z-index: 3;
+    max-width: calc(100vw - 32px);
+    padding: 8px 14px;
+    color: #fbbf24;
+    font-size: 13px;
+    transform: translateX(-50%);
+}
+
+#live-delay[hidden],
+body:not([data-view='live']) #live-delay {
+    display: none;
+}
+
 #stats {
     position: fixed;
     top: 76px;

@@ -116,7 +116,7 @@ class ActivityController extends Controller
      * Every scheduled task, as the scheduler has it, with its last report. Late: it hasn't reported since the last time
      * it was due (allowing REPORTS minutes for the run itself).
      *
-     * @return array<string, array{label: string, every: string, expression: string, next: ?Carbon, reports: bool, last: ?Carbon, message: ?string, level: ?string, late: bool}>
+     * @return array<string, array{label: string, every: string, expression: string, next: ?Carbon, reports: bool, last: ?Carbon, message: ?string, level: ?string, said: ?Carbon, failed: bool, late: bool}>
      */
     private function health(): array
     {
@@ -165,6 +165,9 @@ class ActivityController extends Controller
                 'last' => $last,
                 'message' => $entry?->message,
                 'level' => $entry?->level,
+                'said' => $entry?->created_at,
+                // An error from before the last good run is over: RecordVatsimFlights only reports here when it fails
+                'failed' => $entry?->level === 'error' && ($last === null || $entry->created_at->gte($last)),
                 'late' => $reports && ($last === null || ($due !== null && $last->lt($due))),
             ];
         }
