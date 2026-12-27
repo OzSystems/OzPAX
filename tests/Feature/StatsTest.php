@@ -145,4 +145,24 @@ class StatsTest extends TestCase
         $this->actingAs($this->user())->get('/dashboard/stats')
             ->assertOk()->assertSee('QFA1')->assertSee('1 PAX on board')->assertSee('36,000 ft');
     }
+
+    public function test_the_dashboard_offers_the_next_flight_until_one_is_under_way(): void
+    {
+        // Nothing flown yet: an empty form
+        $this->actingAs($this->user())->get('/dashboard')->assertOk()
+            ->assertSee('Where to next?')->assertSee('No flights yet')->assertDontSee('value="YMML"', false);
+
+        // From where they last landed, in what they flew
+        $this->flight(self::ME, 'QFA401', 'YSSY', 'YMML', '2026-12-10 08:00', [$this->passenger('YMML')]);
+        $this->actingAs($this->user())->get('/dashboard')->assertOk()
+            ->assertSee('value="YMML"', false)->assertSee('value="B738"', false)->assertSee('QFA401');
+
+        // Flying: the flight instead, its airports named though they haven't landed at Brisbane
+        FlightSession::create([
+            'cid' => self::ME, 'callsign' => 'QFA9', 'logon_time' => now()->subHour(), 'dep' => 'YMML', 'arr' => 'YBBN', 'aircraft_icao' => 'B738',
+            'relevant' => true, 'status' => 'airborne', 'altitude' => 36000, 'last_seen_at' => now(),
+        ]);
+        $this->actingAs($this->user())->get('/dashboard')->assertOk()
+            ->assertSee('In the air at 36,000 ft')->assertSee('Brisbane')->assertDontSee('Where to next?');
+    }
 }

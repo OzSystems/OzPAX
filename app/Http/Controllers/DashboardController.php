@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Airport;
 use App\Models\Passenger;
 use App\Services\PilotStats;
 use Illuminate\Http\Request;
@@ -29,7 +30,9 @@ class DashboardController extends Controller
             'rank' => $stats['rank'],
             'live' => $stats['live'],
             'recent' => $stats['flights']->take(5),
-            'airportNames' => $stats['airportNames'],
+            // The flight under way may be to somewhere they haven't landed before
+            'airportNames' => Airport::whereIn('icao', $stats['live']->pluck('dep')->merge($stats['live']->pluck('arr'))->filter())->pluck('name', 'icao')
+                ->union($stats['airportNames']),
             'waiting' => Passenger::where('status', 'waiting')->count(),
         ]);
     }

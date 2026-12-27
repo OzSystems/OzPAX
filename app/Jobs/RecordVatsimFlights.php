@@ -10,8 +10,6 @@ use App\Models\FlightSession;
 use App\Models\Passenger;
 use App\Models\PassengerEvent;
 use App\Services\AircraftEnginesDatabaseClient;
-use App\Services\AirlabsClient;
-use App\Services\FirBoundaries;
 use App\Services\InternationalDestinationRouter;
 use App\Services\PassengerBoardingEngine;
 use App\Services\VatsimClient;
@@ -60,8 +58,6 @@ class RecordVatsimFlights implements ShouldQueue
 
     public function handle(
         VatsimClient $vatsimClient,
-        AirlabsClient $airlabsClient,
-        FirBoundaries $firBoundaries,
         PassengerBoardingEngine $boardingEngine,
         AircraftEnginesDatabaseClient $aircraftDb
     ): void {
@@ -69,18 +65,15 @@ class RecordVatsimFlights implements ShouldQueue
         Cache::put(self::LAST_RUN_KEY, now()->toIso8601String(), 86400);
 
         $vatpacIcaos = Airport::where('is_vatpac', true)->pluck('icao')->flip();
-        $airportRecords = Airport::all(['icao', 'lat', 'lon', 'altitude', 'altitude_checked_at'])
+        $airportRecords = Airport::all(['icao', 'lat', 'lon'])
             ->keyBy('icao')
             ->map(fn (Airport $a) => [
                 'lat' => (float) $a->lat,
                 'lon' => (float) $a->lon,
-                'altitude' => $a->altitude,
-                'altitude_checked_at' => $a->altitude_checked_at,
             ])
             ->toArray();
 
-        // So each unknown airport or aircraft type is looked up once per run.
-        $resolvedThisRun = [];
+        // So each unknown aircraft type is looked up once per run.
         $knownAircraftTypes = AircraftType::pluck('icao_type')->flip()->all();
 
         $router = new InternationalDestinationRouter;
@@ -92,7 +85,7 @@ class RecordVatsimFlights implements ShouldQueue
         foreach ($pilots as $pilot) {
             // One pilot who can't be read must not leave everyone after them where they were
             try {
-                $this->processPilot($pilot, $vatpacIcaos, $airportRecords, $router, $resolvedThisRun, $knownAircraftTypes, $airlabsClient, $firBoundaries, $boardingEngine, $aircraftDb, $now);
+                $this->processPilot($pilot, $vatpacIcaos, $airportRecords, $router, $knownAircraftTypes, $boardingEngine, $aircraftDb, $now);
             } catch (Throwable $e) {
                 $firstError ??= $e;
                 $callsign = $pilot->callsign ?? 'unknown';
@@ -126,12 +119,9 @@ class RecordVatsimFlights implements ShouldQueue
     private function processPilot(
         object $pilot,
         $vatpacIcaos,
-        array &$airportRecords,
+        array $airportRecords,
         InternationalDestinationRouter $router,
-        array &$resolvedThisRun,
         array &$knownAircraftTypes,
-        AirlabsClient $airlabsClient,
-        FirBoundaries $firBoundaries,
         PassengerBoardingEngine $boardingEngine,
         AircraftEnginesDatabaseClient $aircraftDb,
         Carbon $now
@@ -151,8 +141,6 @@ class RecordVatsimFlights implements ShouldQueue
             return;
         }
 
-        $this->resolveAirport($dep, $airportRecords, $resolvedThisRun, $airlabsClient, $firBoundaries);
-        $this->resolveAirport($arr, $airportRecords, $resolvedThisRun, $airlabsClient, $firBoundaries);
         $this->resolveAircraftType($plan->aircraft_short ?? null, $knownAircraftTypes, $aircraftDb);
 
         $logonTime = Carbon::parse($pilot->logon_time)->utc();
@@ -275,7 +263,7 @@ class RecordVatsimFlights implements ShouldQueue
     /**
      * The nearest VATPAC airport within landing distance, for diversions.
      *
-     * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
+     * @param  array<string, array{lat: float, lon: float}>  $airportRecords
      * @param  Collection<string, int>  $vatpacIcaos
      */
     private function findNearbyAirport(float $lat, float $lon, array $airportRecords, $vatpacIcaos): ?string
@@ -299,98 +287,6 @@ class RecordVatsimFlights implements ShouldQueue
         }
 
         return $nearestIcao;
-    }
-
-    // How long before asking Airlabs again about an airport it had no altitude for.
-    private const ALTITUDE_RETRY_AFTER_DAYS = 30;
-
-    /**
-     * Fills in an unknown airport, or a known one's missing elevation, from
-     * Airlabs. A known airport's VATSpy classification is never changed; a
-     * new one's FIR comes from the boundaries.
-     *
-     * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
-     * @param  array<string, true>  $resolvedThisRun
-     */
-    private function resolveAirport(?string $icao, array &$airportRecords, array &$resolvedThisRun, AirlabsClient $airlabsClient, FirBoundaries $firBoundaries): void
-    {
-        if ($icao === null || isset($resolvedThisRun[$icao]) || ! $airlabsClient->hasApiKey()) {
-            return;
-        }
-
-        $existing = $airportRecords[$icao] ?? null;
-
-        if ($existing !== null && ($existing['altitude'] !== null || $this->checkedRecently($existing['altitude_checked_at']))) {
-            return;
-        }
-
-        $resolvedThisRun[$icao] = true;
-        $checkedAt = Carbon::now('UTC');
-
-        $data = $airlabsClient->connectData($icao);
-
-        if (! $data) {
-            // Stamp the attempt so it isn't retried every poll.
-            if ($existing !== null) {
-                Airport::where('icao', $icao)->update(['altitude_checked_at' => $checkedAt]);
-                $airportRecords[$icao]['altitude_checked_at'] = $checkedAt;
-            } else {
-                Airport::create([
-                    'icao' => $icao,
-                    'name' => $icao,
-                    'lat' => 0,
-                    'lon' => 0,
-                    'is_vatpac' => false,
-                    'is_pseudo' => false,
-                    'altitude_checked_at' => $checkedAt,
-                ]);
-
-                $airportRecords[$icao] = ['lat' => 0.0, 'lon' => 0.0, 'altitude' => null, 'altitude_checked_at' => $checkedAt];
-            }
-
-            return;
-        }
-
-        $attributes = array_filter([
-            'name' => $data['name'] ?? null,
-            'iata' => $data['iata_code'] ?? null,
-            'lat' => isset($data['lat']) ? (float) $data['lat'] : null,
-            'lon' => isset($data['lng']) ? (float) $data['lng'] : null,
-            'altitude' => isset($data['alt']) ? (int) round((float) $data['alt']) : null,
-        ], fn ($value) => $value !== null);
-        $attributes['altitude_checked_at'] = $checkedAt;
-
-        if ($existing !== null) {
-            Airport::where('icao', $icao)->update($attributes);
-        } else {
-            $fir = isset($attributes['lat'], $attributes['lon'])
-                ? $firBoundaries->findVatpacFir($attributes['lat'], $attributes['lon'])
-                : null;
-
-            Airport::create(array_merge([
-                'icao' => $icao,
-                'name' => $icao,
-                'lat' => 0,
-                'lon' => 0,
-                'fir_code' => $fir,
-                'is_vatpac' => $fir !== null,
-                'is_pseudo' => false,
-            ], $attributes));
-        }
-
-        $airport = Airport::where('icao', $icao)->first(['lat', 'lon', 'altitude', 'altitude_checked_at']);
-
-        $airportRecords[$icao] = [
-            'lat' => (float) $airport->lat,
-            'lon' => (float) $airport->lon,
-            'altitude' => $airport->altitude,
-            'altitude_checked_at' => $airport->altitude_checked_at,
-        ];
-    }
-
-    private function checkedRecently(?Carbon $checkedAt): bool
-    {
-        return $checkedAt !== null && $checkedAt->gt(Carbon::now('UTC')->subDays(self::ALTITUDE_RETRY_AFTER_DAYS));
     }
 
     /**
@@ -537,7 +433,7 @@ class RecordVatsimFlights implements ShouldQueue
     }
 
     /**
-     * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
+     * @param  array<string, array{lat: float, lon: float}>  $airportRecords
      */
     private function isAtAirport(object $pilot, ?string $icao, array $airportRecords): bool
     {
