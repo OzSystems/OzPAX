@@ -20,6 +20,22 @@
         <link rel="preconnect" href="https://fonts.bunny.net">
         <link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600,700" rel="stylesheet">
 
+        {{-- The opening (public/js/intro.js): at most once in 6 hours per browser, at the top of the page, and never for
+             anyone who asked their device for less motion. Decided here, before anything is drawn, so the page doesn't
+             flash up first; if the script isn't there soon the page shows without it. --}}
+        <script>
+            (function (root) {
+                try {
+                    var now = Date.now(), since = now - Number(localStorage.getItem('ozpax_intro')), wait = 6 * 60 * 60 * 1000;
+                    if (location.hash || matchMedia('(prefers-reduced-motion: reduce)').matches || (since >= 0 && wait > since)) return;
+                    localStorage.setItem('ozpax_intro', now);
+                } catch (e) { return; } // can't remember it was shown, so it isn't
+                root.classList.add('intro');
+                setTimeout(function () { root.classList.contains('intro-on') || root.classList.remove('intro'); }, 4000);
+            })(document.documentElement);
+        </script>
+        <script type="module" src="{{ asset('js/intro.js') }}?v={{ filemtime(public_path('js/intro.js')) }}"></script>
+
         <style>
             :root {
                 --navy: #060A13;
@@ -50,12 +66,14 @@
             :focus-visible { outline: 2px solid var(--coral); outline-offset: 3px; border-radius: 4px; }
 
             /* Two soft glows, the colours of the mark's two arcs */
-            .glow {
-                position: fixed; inset: 0; z-index: 0; pointer-events: none;
-                background:
-                    radial-gradient(ellipse 55% 45% at 50% 0%, rgba(238, 242, 251, 0.07), transparent 70%),
-                    radial-gradient(ellipse 60% 50% at 50% 100%, rgba(255, 138, 91, 0.10), transparent 70%);
-            }
+            .glow, .glow i { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+            .glow i:first-child { background: radial-gradient(ellipse 55% 45% at 50% 0%, rgba(238, 242, 251, 0.07), transparent 70%); }
+            .glow i:last-child { background: radial-gradient(ellipse 60% 50% at 50% 100%, rgba(255, 138, 91, 0.10), transparent 70%); }
+
+            /* While the opening plays: the page waits unseen below the bar */
+            .intro .hero > *, .intro main > section, .intro footer { opacity: 0; pointer-events: none; }
+            .intro-hall { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; }
+            .lockup .brand-mark { overflow: visible; }
 
             .wrap { position: relative; z-index: 1; width: 100%; max-width: 72rem; margin: 0 auto; padding: 0 1.5rem; }
 
@@ -174,7 +192,6 @@
             }
 
             @media (max-width: 640px) {
-                .links a.map { display: none; }
                 .links .sep { display: none; }
                 .hero { padding: 3rem 0 2rem; }
             }
@@ -182,11 +199,19 @@
             @media (prefers-reduced-motion: reduce) {
                 .badge .dot { animation: none; }
             }
+            /* On a phone, the logo alone leaves room for the links, as on the maps */
+            .links a { white-space: nowrap; }
+            @media (max-width: 480px) {
+                .brand { font-size: 0; gap: 0; }
+                .links { flex-wrap: wrap; justify-content: flex-end; }
+                .bar { gap: 0.5rem; }
+                .links a { padding-inline: 0.5rem; }
+            }
         </style>
     </head>
     <body>
         @include('partials.flash')
-        <div class="glow" aria-hidden="true"></div>
+        <div class="glow" aria-hidden="true"><i></i><i></i></div>
 
         <header class="top">
             <div class="wrap bar">
@@ -195,11 +220,8 @@
                     OzPax
                 </a>
                 <nav class="links" aria-label="Site">
-                    <a class="map" href="{{ route('live') }}">Live map</a>
-                    <a class="map" href="{{ route('past-flights') }}">History</a>
-                    <a class="map" href="{{ route('recent') }}">Recent</a>
-                    <a class="map" href="{{ route('heatmap') }}">Heatmap</a>
-                    <a href="{{ route('stats') }}">Stats</a>
+                    <a href="{{ route('live') }}">Live Map</a>
+                    <a href="{{ route('stats') }}">Network Stats</a>
                     <span class="sep" aria-hidden="true"></span>
                     @include('partials.account-links')
                 </nav>

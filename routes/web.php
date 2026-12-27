@@ -8,8 +8,6 @@ use App\Http\Controllers\ConsoleToolsController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\MapController;
 use App\Http\Controllers\NetworkStatsController;
-use App\Http\Controllers\PlanFlightController;
-use App\Http\Controllers\StatsController;
 use App\Http\Middleware\CountPageVisit;
 use App\Jobs\GeneratePassengerItineraries;
 use App\Jobs\RecordVatsimFlights;
@@ -51,12 +49,14 @@ Route::get('/stats', [NetworkStatsController::class, 'index'])->middleware(['thr
 
 Route::get('/flights/heatmap', [MapController::class, 'heatmap'])->middleware(CountPageVisit::class.':heatmap')->name('heatmap');
 
-// The signed-in pilot's dashboard: their own flights and passengers, read for their CID only, and flights to plan
+// The signed-in pilot's dashboard and My stats, two tabs of one page: their own flights and passengers, read for their
+// CID only, and flights to plan
 Route::middleware('auth')->prefix('dashboard')->group(function () {
     Route::get('/', [DashboardController::class, 'index'])->middleware(['throttle:30,1,dashboard', CountPageVisit::class.':dashboard'])->name('dashboard');
-    Route::get('/stats', [StatsController::class, 'index'])->middleware(['throttle:30,1,my-stats', CountPageVisit::class.':my-stats'])->name('my-stats');
-    Route::get('/plan-flight', [PlanFlightController::class, 'index'])->middleware(['throttle:20,1,plan-flight', CountPageVisit::class.':plan-flight'])->name('plan-flight');
+    Route::get('/stats', [DashboardController::class, 'index'])->middleware(['throttle:30,1,my-stats', CountPageVisit::class.':my-stats'])->name('my-stats');
 });
+// Planning a flight is on the dashboard now
+Route::get('/dashboard/plan-flight', fn (Request $request) => redirect()->route('dashboard', $request->query(), 301));
 Route::get('/my-stats', fn (Request $request) => redirect('/dashboard/stats'.($request->getQueryString() ? '?'.$request->getQueryString() : ''), 301));
 
 // Everything below needs an OzPAX attribute from OzSystems (App\Support\Access), held through a role; a Lead Developer

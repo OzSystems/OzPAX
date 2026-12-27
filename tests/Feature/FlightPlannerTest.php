@@ -79,14 +79,21 @@ class FlightPlannerTest extends TestCase
         $this->flights('YSSY', 'YMML', 20);
         $this->waiting('YSSY', 'YMML', 2);
 
-        $this->get('/dashboard/plan-flight')->assertRedirect();
+        $this->get('/dashboard?dep=YSSY')->assertRedirect('/auth/sso/login');
+        $this->get('/dashboard/plan-flight?dep=YSSY&aircraft=C208')->assertRedirect('/dashboard?dep=YSSY&aircraft=C208'); // its old page
 
-        $this->actingAs($this->user())->get('/dashboard/plan-flight')->assertOk()->assertSeeText('Plan a flight')->assertDontSeeText('Suggested flights');
-        $this->actingAs($this->user())->get('/dashboard/plan-flight?dep=yssy&aircraft=c208')->assertOk()
+        $this->actingAs($this->user())->get('/dashboard')->assertOk()->assertSeeText('Where to next?')->assertDontSeeText('Suggested flights');
+        $this->actingAs($this->user())->get('/dashboard?dep=yssy&aircraft=c208')->assertOk()
             ->assertSeeText('Suggested flights')
             ->assertSeeText('Cessna 208 Caravan, 9 seats')
             ->assertSee('YSSY &rarr; YMML', false);
-        $this->actingAs($this->user())->get('/dashboard/plan-flight?dep=YMHB')->assertOk()->assertSeeText('Nobody waiting at YMHB');
+        $this->actingAs($this->user())->get('/dashboard?dep=YMHB')->assertOk()->assertSeeText('Nobody waiting at YMHB');
+        $this->actingAs($this->user())->get('/dashboard?dep=Sydney')->assertOk()->assertSeeText('Check the form')->assertDontSeeText('Suggested flights');
+
+        // Asked for in place: only the planner, and never kept by the browser as the page
+        $part = $this->actingAs($this->user())->get('/dashboard?dep=YSSY', ['X-Fragment' => 'planner'])->assertOk()
+            ->assertSeeText('Suggested flights')->assertDontSee('<html', false)->assertDontSeeText('Recent flights');
+        $this->assertStringContainsString('no-store', $part->headers->get('Cache-Control'));
     }
 
     public function test_the_reset_deletes_passengers_from_before_the_date_and_their_records(): void
@@ -138,7 +145,7 @@ class FlightPlannerTest extends TestCase
             ->assertJsonPath('routes.0.dep', 'YSSY')
             ->assertJsonPath('routes.0.arr', 'YBBN')
             ->assertJsonPath('routes.0.estimate', 6);
-        $this->assertStringEndsWith('/dashboard/plan-flight?aircraft=C208', $response->json('plan_url'));
+        $this->assertStringEndsWith('/dashboard?aircraft=C208', $response->json('plan_url'));
         $this->assertArrayNotHasKey('vias', $response->json('routes.0'));
 
         $this->getJson('/api/v1/plan-flight?dep=not-an-icao', ['Authorization' => 'Bearer bot_key'])->assertUnprocessable();

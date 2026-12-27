@@ -10,7 +10,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 // GET /api/v1/plan-flight?dep=&arr=&aircraft=&max_nm=&limit=: the flights that would carry the most passengers
-// waiting now (FlightPlanner), as the dashboard's Plan a flight page shows them, for the OzSystems bot's /flight.
+// waiting now (FlightPlanner), as the dashboard shows them, for the OzSystems bot's /flight.
 // Only for whoever holds OZPAX_BOT_TOKEN, sent as a bearer token; with none set, it is not there at all.
 class PlanFlightController extends Controller
 {
@@ -32,7 +32,7 @@ class PlanFlightController extends Controller
         $arr = isset($input['arr']) ? strtoupper($input['arr']) : null;
         $aircraft = isset($input['aircraft']) ? strtoupper($input['aircraft']) : null;
 
-        // An overseas airport flies as the nearest international destination, as on the Plan a flight page
+        // An overseas airport flies as the nearest international destination, as on the dashboard
         $coords = Airport::whereIn('icao', array_filter([$dep, $arr]))->get(['icao', 'lat', 'lon'])
             ->mapWithKeys(fn (Airport $a) => [$a->icao => ['lat' => (float) $a->lat, 'lon' => (float) $a->lon]])->all();
         $reroutedDep = $router->reroute($dep, $coords);
@@ -47,7 +47,7 @@ class PlanFlightController extends Controller
             'routes' => array_map(fn (array $route) => array_intersect_key($route, array_flip([
                 'dep', 'arr', 'dep_name', 'arr_name', 'distance_nm', 'waiting', 'wanting', 'direct', 'connecting', 'estimate', 'flown_8w',
             ])), $plan['routes']),
-            'plan_url' => route('plan-flight', array_filter(['dep' => $dep, 'arr' => $arr, 'aircraft' => $aircraft, 'max_nm' => $input['max_nm'] ?? null])),
+            'plan_url' => route('dashboard', array_filter(['dep' => $dep, 'arr' => $arr, 'aircraft' => $aircraft, 'max_nm' => $input['max_nm'] ?? null])),
             'generated_at' => now()->toIso8601ZuluString(),
         ])->header('Cache-Control', 'no-store');
     }
