@@ -33,11 +33,10 @@ class RecordVatsimFlightsTest extends TestCase
     {
         parent::setUp();
         Http::preventStrayRequests();
-        config(['services.airlabs.key' => null]);
         Carbon::setTestNow('2026-12-08 09:00:00');
 
         foreach (self::AIRPORTS as $icao => [$lat, $lon]) {
-            Airport::create(['icao' => $icao, 'name' => $icao, 'lat' => $lat, 'lon' => $lon, 'is_vatpac' => true, 'altitude' => 20, 'altitude_checked_at' => now()]);
+            Airport::create(['icao' => $icao, 'name' => $icao, 'lat' => $lat, 'lon' => $lon, 'is_vatpac' => true]);
         }
         AircraftType::create(['icao_type' => 'B738', 'name' => 'Boeing 737-800', 'max_pax' => 189, 'is_estimate' => false]);
 

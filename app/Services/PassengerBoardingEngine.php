@@ -35,7 +35,7 @@ class PassengerBoardingEngine
      * Decides the manifest if boarding should lock now. Returns whether it
      * locked; the caller saves boarding_locked_at.
      *
-     * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
+     * @param  array<string, array{lat: float, lon: float}>  $airportRecords
      */
     public function maybeLockBoarding(
         FlightSession $session,
@@ -67,7 +67,7 @@ class PassengerBoardingEngine
      * Boards the manifest and records the decision for the console. Decisions
      * are made once per destination and flights-taken group, not per passenger.
      *
-     * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
+     * @param  array<string, array{lat: float, lon: float}>  $airportRecords
      */
     private function handleBoardingLock(
         FlightSession $session,
@@ -187,7 +187,7 @@ class PassengerBoardingEngine
      * This flight and every other one on the ground here, except any that
      * would land back where they started.
      *
-     * @param  array<string, array{lat: float, lon: float, altitude: ?int, altitude_checked_at: ?Carbon}>  $airportRecords
+     * @param  array<string, array{lat: float, lon: float}>  $airportRecords
      * @return array<int, array{session_id: int, callsign: string, arr: string, this: bool}>
      */
     private function buildCandidatePool(

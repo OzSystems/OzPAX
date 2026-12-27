@@ -57,7 +57,8 @@ class ActivityLogTest extends TestCase
     public function test_the_page_shows_generation_runs_and_job_health_to_report_holders_only(): void
     {
         ActivityLog::record('GeneratePassengerItineraries', 'Generated 42 passengers.', ['generated' => 42, 'by_tier' => [1 => 30, 2 => 12, 3 => 0, 4 => 0, 5 => 0]]);
-        ActivityLog::record('AirlabsClient', 'Failed to fetch airport data for YXXX - timeout', [], 'error');
+        ActivityLog::record('RandomUserNameProvider', 'Failed to fetch names - timeout', [], 'error');
+        ActivityLog::record('AirlabsClient', 'Failed to fetch airport data for YXXX', [], 'error'); // no longer used, so not shown
         Cache::put(RecordVatsimFlights::LAST_RUN_KEY, now()->subSeconds(20)->toIso8601String());
 
         $this->get('/console/activity')->assertRedirect();
@@ -65,12 +66,13 @@ class ActivityLogTest extends TestCase
 
         $page = $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/activity')->assertOk();
         $page->assertSeeText('Generated 42 passengers.')->assertSeeText('T1 30 · T2 12')->assertSeeText('timeout')
-            ->assertSeeText('Reads the VATSIM feed')->assertSeeText('On time')->assertSeeText('Not seen');
+            ->assertSeeText('Reads the VATSIM feed')->assertSeeText('On time')->assertSeeText('Not seen')
+            ->assertDontSeeText('AirlabsClient')->assertSeeText('1 warning(s) or error(s)');
 
         $listed = fn (string $query) => $this->actingAs($this->user([Access::VIEW_REPORTS]))->get('/console/activity?'.$query)->assertOk()->viewData('entries')->pluck('source')->all();
-        $this->assertSame(['AirlabsClient'], $listed('view=problems'));
+        $this->assertSame(['RandomUserNameProvider'], $listed('view=problems'));
         $this->assertSame(['GeneratePassengerItineraries'], $listed('view=generation'));
-        $this->assertSame(['AirlabsClient'], $listed('source=AirlabsClient'));
+        $this->assertSame(['RandomUserNameProvider'], $listed('source=RandomUserNameProvider'));
     }
 
     public function test_runs_come_from_the_schedule_and_late_means_not_reported_since_last_due(): void

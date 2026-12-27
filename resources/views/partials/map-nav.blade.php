@@ -11,7 +11,7 @@
                 @if ($name === 'live')<span class="live-dot" aria-hidden="true"></span>@endif{{ $label }}
             </a>
         @endforeach
-        <a href="{{ route('stats') }}">Stats</a>
+        <a href="{{ route('stats') }}">Network Stats</a>
     </div>
     <div class="account glass">
         @include('partials.account-links')

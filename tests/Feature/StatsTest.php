@@ -77,7 +77,7 @@ class StatsTest extends TestCase
     public function test_a_pilot_with_no_flights_is_told_how_to_get_some(): void
     {
         $this->actingAs($this->user())->get('/dashboard/stats')
-            ->assertOk()->assertSee('No flights tracked all time yet')->assertSee('CID '.self::ME);
+            ->assertOk()->assertSee('No flights tracked yet')->assertSee('CID '.self::ME);
     }
 
     public function test_a_pilot_sees_their_own_flights_and_passengers(): void
@@ -94,7 +94,8 @@ class StatsTest extends TestCase
         $this->flight(self::SOMEONE_ELSE, 'VOZ800', 'YSSY', 'YMML', '2026-11-04 09:00', [$this->passenger('YMML'), $this->passenger('YMML'), $this->passenger('YMML'), $this->passenger('YMML'), $this->passenger('YMML')]);
 
         $response = $this->actingAs($this->user())->get('/dashboard/stats')->assertOk();
-        $stats = $response->viewData('summary');
+        $my = $response->viewData('stats');
+        $stats = $my['summary'];
 
         $this->assertSame(3, $stats['flights']);
         $this->assertSame(2, $stats['flights_with_pax']);
@@ -109,10 +110,10 @@ class StatsTest extends TestCase
         $this->assertGreaterThan(1000, $stats['distance_nm']);
 
         // Behind the other pilot, who moved five
-        $this->assertSame(['position' => 2, 'pilots' => 2], array_intersect_key($response->viewData('rank'), ['position' => 0, 'pilots' => 0]));
+        $this->assertSame(['position' => 2, 'pilots' => 2], array_intersect_key($my['rank'], ['position' => 0, 'pilots' => 0]));
 
-        $this->assertSame('Alice Example', $response->viewData('frequentFlyers')->first()->name);
-        $this->assertSame(2, (int) $response->viewData('frequentFlyers')->first()->legs);
+        $this->assertSame('Alice Example', $my['frequentFlyers']->first()->name);
+        $this->assertSame(2, (int) $my['frequentFlyers']->first()->legs);
 
         $response->assertSee('QFA401')->assertSee('QFA9')->assertDontSee('VOZ800');
     }
@@ -122,16 +123,16 @@ class StatsTest extends TestCase
         $this->flight(self::ME, 'QFA401', 'YSSY', 'YMML', '2026-11-02 09:00', [$this->passenger('YMML')]);
         $this->flight(self::ME, 'QFA9', 'YBBN', 'YSSY', '2025-06-01 08:00');
 
-        $response = $this->actingAs($this->user())->get('/dashboard/stats?year=2025')->assertOk();
+        $response = $this->actingAs($this->user())->get('/dashboard/stats?year=2025', ['X-Fragment' => 'stats'])->assertOk();
 
         $this->assertSame(2025, $response->viewData('year'));
         $this->assertSame([2026, 2025], $response->viewData('years'));
         $this->assertSame(1, $response->viewData('summary')['flights']);
         $this->assertSame(0, $response->viewData('summary')['pax']);
-        $response->assertSee('QFA9')->assertDontSee('QFA401');
+        $response->assertSee('QFA9')->assertDontSee('QFA401')->assertDontSee('<html', false);
 
         // A year with nothing in it is all time
-        $this->assertNull($this->actingAs($this->user())->get('/dashboard/stats?year=1999')->viewData('year'));
+        $this->assertNull($this->actingAs($this->user())->get('/dashboard/stats?year=1999')->viewData('stats')['year']);
     }
 
     public function test_a_flight_in_progress_shows_who_is_on_board(): void
@@ -142,7 +143,40 @@ class StatsTest extends TestCase
         ]);
         $this->passenger('YMML')->update(['status' => 'boarded', 'boarded_flight_session_id' => $session->id]);
 
-        $this->actingAs($this->user())->get('/dashboard/stats')
-            ->assertOk()->assertSee('QFA1')->assertSee('1 PAX on board')->assertSee('36,000 ft');
+        $this->actingAs($this->user())->get('/dashboard')
+            ->assertOk()->assertSee('QFA1')->assertSeeText('1 passenger on board')->assertSee('36,000 ft');
+    }
+
+    public function test_the_dashboard_offers_the_next_flight_until_one_is_under_way(): void
+    {
+        // Nothing flown yet: an empty form
+        $this->actingAs($this->user())->get('/dashboard')->assertOk()
+            ->assertSee('Where to next?')->assertSee('No flights yet')->assertDontSee('value="YMML"', false);
+
+        // From where they last landed, in what they flew
+        $this->flight(self::ME, 'QFA401', 'YSSY', 'YMML', '2026-12-10 08:00', [$this->passenger('YMML')]);
+        $this->actingAs($this->user())->get('/dashboard')->assertOk()
+            ->assertSee('value="YMML"', false)->assertSee('value="B738"', false)->assertSee('QFA401');
+
+        // Flying: the flight instead, its airports named though they haven't landed at Brisbane
+        FlightSession::create([
+            'cid' => self::ME, 'callsign' => 'QFA9', 'logon_time' => now()->subHour(), 'dep' => 'YMML', 'arr' => 'YBBN', 'aircraft_icao' => 'B738',
+            'relevant' => true, 'status' => 'airborne', 'altitude' => 36000, 'last_seen_at' => now(),
+        ]);
+        $this->actingAs($this->user())->get('/dashboard')->assertOk()
+            ->assertSee('In the air at 36,000 ft')->assertSee('Brisbane')->assertSee('Plan your next flight')->assertDontSee('Where to next?');
+    }
+
+    public function test_the_dashboard_and_my_stats_are_one_page(): void
+    {
+        $this->flight(self::ME, 'QFA401', 'YSSY', 'YMML', '2026-12-10 08:00', [$this->passenger('YMML')]);
+
+        foreach (['/dashboard' => 'dashboard', '/dashboard/stats' => 'my-stats'] as $url => $tab) {
+            $response = $this->actingAs($this->user())->get($url)->assertOk()
+                ->assertSeeText('Recent flights')->assertSeeText('Flight log')->assertDontSeeText('Plan a flight');
+
+            $this->assertSame($tab, $response->viewData('tab'));
+            $this->assertSame(1, substr_count($response->getContent(), ' hidden >'));
+        }
     }
 }

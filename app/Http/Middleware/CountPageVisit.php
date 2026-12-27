@@ -25,7 +25,7 @@ class CountPageVisit
         'heatmap' => 'Heatmap',
         'dashboard' => 'Dashboard',
         'my-stats' => 'My stats',
-        'plan-flight' => 'Plan a flight',
+        'plan-flight' => 'Plan a flight (now on the Dashboard)',
         'stats' => 'Network stats',
     ];
 

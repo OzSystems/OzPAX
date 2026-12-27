@@ -191,12 +191,6 @@
             <div class="category">Reference data & APIs</div>
 
             <div class="credit">
-                <h2>AirLabs</h2>
-                <p>Airport runway elevation lookups, used to confirm landings/departures near the correct field.</p>
-                <a class="link" href="https://airlabs.co/" target="_blank" rel="noopener">airlabs.co</a>
-            </div>
-
-            <div class="credit">
                 <h2>AircraftEnginesDatabase (The CFR Project)</h2>
                 <p>Certified maximum seat count per aircraft ICAO type, used to cap how many passengers a flight can carry.</p>
                 <a class="link" href="https://github.com/The-CFR-Project/AircraftEnginesDatabase" target="_blank" rel="noopener">github.com/The-CFR-Project/AircraftEnginesDatabase</a>

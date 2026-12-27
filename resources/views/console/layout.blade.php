@@ -95,6 +95,12 @@
             button.btn:disabled { opacity: .6; cursor: progress; }
             .btn.danger { background: #B3261E; }
             .btn.danger:hover { background: #7f1b15; }
+            /* On a phone, the logo alone leaves room for the links, as on the maps */
+            .links a { white-space: nowrap; }
+            @media (max-width: 480px) {
+                .brand { font-size: 0; gap: 0; }
+                .links { flex-wrap: wrap; justify-content: flex-end; }
+            }
         </style>
         @stack('head')
     </head>
@@ -109,8 +115,8 @@
                         OzPax
                     </a>
                     <nav class="links" aria-label="Site">
-                        <a href="{{ route('live') }}">Live map</a>
-                        <a href="{{ route('stats') }}">Stats</a>
+                        <a href="{{ route('live') }}">Live Map</a>
+                        <a href="{{ route('stats') }}">Network Stats</a>
                         @include('partials.account-links')
                     </nav>
                 </div>

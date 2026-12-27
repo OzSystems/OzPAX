@@ -48,7 +48,7 @@ class ReclassifyVatpacAirports implements ShouldQueue
         }
 
         ActivityLog::record('ReclassifyVatpacAirports', sprintf(
-            'Checked %d Airlabs-resolved airports, reclassified %d.',
+            'Checked %d airports not from VATSpy, reclassified %d.',
             $airports->count(),
             $changed
         ), array_filter(['reclassified' => array_slice($list, 0, 500)]));

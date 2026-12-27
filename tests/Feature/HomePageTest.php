@@ -63,6 +63,7 @@ class HomePageTest extends TestCase
 
     public function test_the_homepage_copes_with_no_data(): void
     {
-        $this->get('/')->assertOk()->assertSeeText('No flights recorded this week yet.');
+        $this->get('/')->assertOk()->assertSeeText('No flights recorded this week yet.')
+            ->assertSee('js/intro.js?v=', false)->assertSee("classList.add('intro')", false);
     }
 }

@@ -40,10 +40,6 @@
             .intro { padding: 22px 0 0; }
             .intro h1 { margin: 0; font-size: clamp(32px, 4.4vw, 50px); line-height: 1.05; letter-spacing: -.03em; font-weight: 600; color: var(--paper); }
             .intro p { margin: 10px 0 0; font-size: 17px; color: #B9C2D6; max-width: 46em; }
-            .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
-            .chip { padding: 5px 14px; border-radius: 999px; background: rgba(238, 242, 251, .06); border: 1px solid rgba(238, 242, 251, .14); text-decoration: none; font-size: 14px; font-weight: 600; color: #DDE3F0; }
-            .chip:hover { background: rgba(238, 242, 251, .12); }
-            .chip[aria-current] { background: var(--sky); border-color: var(--sky); color: var(--navy); }
 
             /* The dashboard's own pages, as tabs along the bottom of the band */
             .tabs { display: flex; gap: 4px; margin-top: 26px; overflow-x: auto; scrollbar-width: none; }
@@ -65,13 +61,6 @@
             .card-note { margin-top: 3px; font-size: 13px; color: var(--muted); }
             .card.hero .card-note { color: rgba(255, 255, 255, .85); }
 
-            .live { margin-top: 28px; display: grid; gap: 10px; }
-            .live-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--card); border: 1px solid var(--sky); border-radius: 12px; padding: 12px 16px; }
-            .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 4px rgba(23, 114, 69, .2); }
-            .live-cs { font-weight: 700; color: var(--ink); }
-            .live-item .meta { color: var(--muted); font-size: 14.5px; }
-            .live-item .pax { margin-left: auto; font-weight: 700; color: var(--accent); }
-
             .table-wrap { margin-top: 16px; overflow-x: auto; border: 1px solid var(--rule); border-radius: 12px; background: var(--card); }
             table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
             th, td { padding: 10px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
@@ -92,7 +81,12 @@
             @media (max-width: 640px) {
                 .bar-top { gap: 12px; }
                 .links a { padding: 6px 8px; }
-                .live-item .pax { margin-left: 0; }
+            }
+            /* On a phone, the logo alone leaves room for the links, as on the maps */
+            .links a { white-space: nowrap; }
+            @media (max-width: 480px) {
+                .brand { font-size: 0; gap: 0; }
+                .links { flex-wrap: wrap; justify-content: flex-end; }
             }
         </style>
         @stack('head')
@@ -108,8 +102,8 @@
                         OzPax
                     </a>
                     <nav class="links" aria-label="Site">
-                        <a href="{{ route('live') }}">Live map</a>
-                        <a href="{{ route('stats') }}" @if (request()->routeIs('stats')) class="active" aria-current="page" @endif>Stats</a>
+                        <a href="{{ route('live') }}">Live Map</a>
+                        <a href="{{ route('stats') }}" @if (request()->routeIs('stats')) class="active" aria-current="page" @endif>Network Stats</a>
                         @include('partials.account-links')
                     </nav>
                 </div>

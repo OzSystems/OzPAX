@@ -58,8 +58,11 @@ class ActivityController extends Controller
         'airports' => ['Airports and tiers', ['CalculateAirportTiers', 'SyncAirports', 'ReclassifyVatpacAirports']],
         'upkeep' => ['Passenger upkeep', ['ExpireStrandedPassengers', 'PurgeUnflownPassengers', 'RecalculateFlightReroutes', 'TopUpPassengerNamePool', 'PassengersReset']],
         'admin' => ['Admin buttons', ['Admin']],
-        'services' => ['Outside services', ['AircraftEnginesDatabaseClient', 'AirlabsClient', 'FirBoundaries', 'RandomUserNameProvider']],
+        'services' => ['Outside services', ['AircraftEnginesDatabaseClient', 'FirBoundaries', 'RandomUserNameProvider']],
     ];
+
+    /** Sources OzPAX no longer uses: their old lines stay off the page until they are pruned. */
+    private const RETIRED = ['AirlabsClient'];
 
     public static function categoryOf(string $source): ?string
     {
@@ -93,6 +96,7 @@ class ActivityController extends Controller
         }
 
         $entries = ActivityLog::query()
+            ->whereNotIn('source', self::RETIRED)
             ->when($filter['source'] ?? null, fn ($q, $s) => $q->where('source', $s))
             ->when($filter['problems'] ?? false, fn ($q) => $q->whereIn('level', ['warning', 'error']))
             // Runs that changed a tier: only those list the airports
@@ -105,10 +109,10 @@ class ActivityController extends Controller
             'entries' => $entries,
             'view' => $view,
             'source' => $filter['source'] ?? null,
-            'sources' => ActivityLog::query()->distinct()->orderBy('source')->pluck('source'),
+            'sources' => ActivityLog::query()->whereNotIn('source', self::RETIRED)->distinct()->orderBy('source')->pluck('source'),
             'health' => $this->health(),
             'queue' => $this->queue(),
-            'problems24h' => ActivityLog::whereIn('level', ['warning', 'error'])->where('created_at', '>=', now()->subDay())->count(),
+            'problems24h' => ActivityLog::whereNotIn('source', self::RETIRED)->whereIn('level', ['warning', 'error'])->where('created_at', '>=', now()->subDay())->count(),
         ]);
     }
 
