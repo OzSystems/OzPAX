@@ -60,7 +60,7 @@ class FlightSession extends Model
     }
 
     /**
-     * What the flight is doing: airborne, diverting, taxiing (landed, passengers still on board), diverted (parked), closed, boarding, arrived or ground (parked
+     * What the flight is doing: airborne, diverting, diverted (landed), closed, boarding, arrived or ground (parked
      * anywhere else). After a landing the old plan stays filed, so a parked aircraft is only boarding if it's at its
      * departure: at its arrival, it has arrived.
      */
@@ -71,7 +71,6 @@ class FlightSession extends Model
         }
 
         return match (true) {
-            $this->landed_at !== null => 'taxiing',
             $this->diverted_from !== null => 'diverted',
             $this->boarding_locked_at !== null => 'closed',
             $this->isBoarding() => 'boarding',
@@ -86,7 +85,6 @@ class FlightSession extends Model
         return match ($this->phase($arrival)) {
             'airborne' => 'In the air'.($this->altitude ? ' at '.number_format($this->altitude).' ft' : ''),
             'diverting' => 'Diverting',
-            'taxiing' => 'Taxiing in',
             'diverted' => 'Arrived at Diversion Airport',
             'closed' => 'Doors closed',
             'boarding' => 'Boarding',

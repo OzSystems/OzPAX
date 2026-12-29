@@ -12,10 +12,12 @@ use App\Models\PassengerEvent;
 use App\Models\PassengerFlightHistory;
 use App\Services\VatsimClient;
 use Carbon\Exceptions\InvalidFormatException;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class RecordVatsimFlightsTest extends TestCase
@@ -74,14 +76,6 @@ class RecordVatsimFlightsTest extends TestCase
         Carbon::setTestNow(now()->addMinute());
     }
 
-    /** Taxis in, then stands still until the passengers are off. */
-    private function park(string $at, string $dep = 'YSSY', string $arr = 'YMML', string $logon = '2026-12-08 08:00:00'): void
-    {
-        foreach (range(0, 3) as $_) {
-            $this->poll($at, 0, $dep, $arr, $logon);
-        }
-    }
-
     /** A poll with the pilot off the network, a minute after the last. */
     private function offline(int $minutes = 1): void
     {
@@ -127,7 +121,6 @@ class RecordVatsimFlightsTest extends TestCase
         // The flight still counts, and they get there
         Carbon::setTestNow(now()->addMinutes(75));
         $this->poll('YMML', 20, logon: '2026-12-08 09:07:00');
-        $this->park('YMML', logon: '2026-12-08 09:07:00');
         $this->assertSame(1, Flight::count());
         $this->assertSame('completed', $passenger->fresh()->status);
     }
@@ -177,90 +170,75 @@ class RecordVatsimFlightsTest extends TestCase
         $this->poll('YSSY', 150); // takeoff, at the filed departure
         Carbon::setTestNow(now()->addMinutes(80));
         $this->poll('YMML', 20); // down at the filed arrival
-        $this->assertSame(0, Flight::count());
-        $this->park('YMML');
 
         $flight = Flight::sole();
         $this->assertSame(['YSSY', 'YMML'], [$flight->dep, $flight->arr]);
         $this->assertSame(81, (int) $flight->departed_at->diffInMinutes($flight->landed_at));
     }
 
-    /** Down in Melbourne at taxi speed, with the passenger still on board. */
-    private function landedWithPassenger(): Passenger
+    public function test_passengers_get_off_and_the_flight_counts_as_soon_as_it_lands(): void
     {
         $passenger = $this->airborneWithPassenger();
         Carbon::setTestNow(now()->addHour());
-        $this->poll('YMML', 20);
+        $touchdown = now();
+        $this->poll('YMML', 35); // still rolling
 
-        return $passenger;
-    }
+        $this->assertSame(['completed', 'YMML'], [$passenger->fresh()->status, $passenger->fresh()->current_icao]);
+        $this->assertTrue(Flight::sole()->landed_at->equalTo($touchdown));
+        $this->assertSame(1, PassengerFlightHistory::where('flight_id', Flight::sole()->id)->count());
+        $this->assertSame('Arrived', $this->label());
 
-    public function test_passengers_stay_on_board_until_the_aircraft_has_been_still_for_three_minutes(): void
-    {
-        $passenger = $this->landedWithPassenger();
-        $touchdown = now()->subMinute();
-        $this->assertSame('Taxiing in', $this->label());
-
-        // On the map at the airport it landed at
-        $this->getJson('/flights/live/flights')->assertJsonPath('features.0.properties.landed_icao', 'YMML')->assertJsonPath('features.0.properties.manifest_count', 1);
-
-        // Holding short for two minutes, then moving again, starts the three minutes over
-        foreach ([0, 0, 0, 15, 0, 0, 0] as $speed) {
+        // Taxiing in, parking and leaving don't count it again
+        foreach ([15, 0, 0] as $speed) {
             $this->poll('YMML', $speed);
         }
-        $this->assertSame('boarded', $passenger->fresh()->status);
-        $this->assertSame(0, Flight::count());
-
-        $this->poll('YMML', 0);
-        $this->assertSame(['completed', 'YMML'], [$passenger->fresh()->status, $passenger->fresh()->current_icao]);
-        $this->assertSame('Arrived', $this->label());
-        // Landed when it touched down, not when it parked
-        $this->assertTrue(Flight::sole()->landed_at->equalTo($touchdown));
-    }
-
-    public function test_a_pilot_who_leaves_after_landing_still_got_their_passengers_there(): void
-    {
-        $passenger = $this->landedWithPassenger();
-        $this->offline($this->grace() - 1);
-        $this->assertSame('boarded', $passenger->fresh()->status);
-
-        $this->offline(3);
-        $this->assertSame(['completed', 'YMML'], [$passenger->fresh()->status, $passenger->fresh()->current_icao]);
+        $this->offline($this->grace() + 2);
         $this->assertSame(1, Flight::count());
-        $this->assertSame(0, FlightSession::count());
-    }
-
-    public function test_reconnecting_while_taxiing_in_carries_on_taxiing(): void
-    {
-        $passenger = $this->landedWithPassenger();
-        $this->offline(2);
-        $this->poll('YMML', 15, logon: '2026-12-08 10:10:00');
-        $this->assertSame(['Taxiing in', 'boarded'], [$this->label(), $passenger->fresh()->status]);
-
-        $this->park('YMML', logon: '2026-12-08 10:10:00');
         $this->assertSame('completed', $passenger->fresh()->status);
     }
 
-    public function test_the_next_plan_filed_while_taxiing_in_waits_until_the_passengers_are_off(): void
+    public function test_a_landing_counts_without_the_columns_v0_2_4_added(): void
     {
-        $passenger = $this->landedWithPassenger();
-        $this->poll('YMML', 15, 'YMML', 'YBBN');
-        $this->assertSame(['YSSY', 'YMML', 'Taxiing in'], [FlightSession::sole()->dep, FlightSession::sole()->arr, $this->label()]);
+        Schema::table('flight_sessions', fn (Blueprint $table) => $table->dropColumn(['diverted_from', 'landed_at', 'landed_icao', 'stationary_since']));
 
-        $this->park('YMML', 'YMML', 'YBBN');
-        $this->assertSame('completed', $passenger->fresh()->status);
-        $this->assertSame(['YMML', 'YBBN', 'Boarding'], [FlightSession::sole()->dep, FlightSession::sole()->arr, $this->label()]);
-    }
-
-    public function test_taking_off_again_without_parking_ends_the_flight_and_starts_the_next(): void
-    {
-        $passenger = $this->landedWithPassenger();
-        $this->poll('YMML', 150, 'YMML', 'YBBN');
+        $passenger = $this->airborneWithPassenger();
+        Carbon::setTestNow(now()->addHour());
+        $this->poll('YMML', 20);
+        $this->poll('YMML', 0);
 
         $this->assertSame('completed', $passenger->fresh()->status);
         $this->assertSame('YMML', Flight::sole()->arr);
+        $this->assertSame('Arrived', $this->label());
+    }
+
+    public function test_a_flight_left_waiting_to_park_by_v0_2_4_is_counted(): void
+    {
+        $passenger = $this->airborneWithPassenger();
+        Carbon::setTestNow(now()->addHour());
+        FlightSession::sole()->update(['status' => 'on_ground', 'landed_at' => now(), 'landed_icao' => 'YMML', 'last_seen_at' => now()]);
+        $this->offline();
+
+        $this->assertSame('completed', $passenger->fresh()->status);
+        $this->assertSame('YMML', Flight::sole()->arr);
+        $this->assertSame(0, FlightSession::count());
+    }
+
+    public function test_the_next_plan_filed_while_taxiing_in_boards_once_stopped(): void
+    {
+        $this->airborneWithPassenger();
+        Carbon::setTestNow(now()->addHour());
+        $this->poll('YMML', 20);
+        $this->poll('YMML', 15, 'YMML', 'YBBN');
+        $this->assertFalse(FlightSession::sole()->isBoarding());
+        $this->assertNull(FlightSession::sole()->boarding_locked_at);
+
+        $this->poll('YMML', 0, 'YMML', 'YBBN');
+        $this->assertSame('Boarding', $this->label());
+
+        $this->poll('YMML', 150, 'YMML', 'YBBN');
         $this->assertSame('airborne', FlightSession::sole()->status);
         $this->assertNotNull(FlightSession::sole()->departed_at);
+        $this->assertSame('YMML', Flight::sole()->arr);
     }
 
     private function label(): string
@@ -295,8 +273,6 @@ class RecordVatsimFlightsTest extends TestCase
         $this->poll('YSSY', 300, arr: 'YBBN');
         Carbon::setTestNow(now()->addHour());
         $this->poll('YBBN', 20, arr: 'YBBN');
-        $this->assertSame('Taxiing in', $this->label());
-        $this->park('YBBN', arr: 'YBBN');
 
         $this->assertSame('Arrived at Diversion Airport', $this->label());
         $this->assertSame('YBBN', Flight::sole()->arr);
@@ -315,7 +291,6 @@ class RecordVatsimFlightsTest extends TestCase
         $this->airborneWithPassenger();
         Carbon::setTestNow(now()->addHour());
         $this->poll('YBBN', 20);
-        $this->park('YBBN');
         $this->assertSame('YBBN', Flight::sole()->arr);
         $this->assertSame('Arrived at Diversion Airport', $this->label());
 
@@ -334,7 +309,6 @@ class RecordVatsimFlightsTest extends TestCase
         $this->poll('YSSY', 300);
         Carbon::setTestNow(now()->addHour());
         $this->poll('YMML', 20);
-        $this->park('YMML');
         $this->assertSame('Arrived', $this->label());
     }
 
@@ -342,7 +316,7 @@ class RecordVatsimFlightsTest extends TestCase
     {
         $this->airborneWithPassenger();
         $this->poll('YSSY', 20);
-        $this->park('YSSY');
+        $this->poll('YSSY', 0);
         $this->assertSame('Boarding', $this->label());
         $this->assertNull(FlightSession::sole()->diverted_from);
         $this->assertTrue(FlightSession::sole()->connected_on_ground);
@@ -372,7 +346,6 @@ class RecordVatsimFlightsTest extends TestCase
         $this->poll('YSSY', 150);
         Carbon::setTestNow(now()->addMinutes(80));
         $this->poll('YMML', 20);
-        $this->park('YMML');
         $this->assertSame(1, Flight::count());
 
         // Still filed YSSY -> YMML, taking off from and landing back at Melbourne
@@ -383,7 +356,6 @@ class RecordVatsimFlightsTest extends TestCase
             Carbon::setTestNow(now()->addMinutes(40));
             $this->poll('YMML', 20);
         }
-        $this->park('YMML');
 
         $this->assertSame(1, Flight::count());
     }
@@ -394,7 +366,6 @@ class RecordVatsimFlightsTest extends TestCase
         $this->poll('YSSY', 0);
         $this->poll('YSSY', 150);
         $this->poll('YMML', 20);
-        $this->park('YMML');
 
         $this->assertSame(0, Flight::count());
     }

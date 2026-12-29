@@ -109,11 +109,8 @@ return [
     // taxiing, which locks boarding. Just above a parked aircraft's jitter.
     'taxi_groundspeed_kt' => 3,
 
-    // Minutes a landed aircraft must be stationary before its passengers get off.
-    'deboard_after_stationary_minutes' => 3,
-
     // Minutes a pilot can be off the network and carry on the same flight.
-    // After that, anyone on board goes back to where they boarded, or gets off if it had landed.
+    // After that, anyone on board goes back to where they boarded.
     'reconnect_grace_minutes' => 8,
 
     // Cache store the live map's answers are shared in for a few seconds. File, as the flights answer can be large.
