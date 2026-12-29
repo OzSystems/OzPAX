@@ -23,7 +23,8 @@ use Illuminate\Support\Facades\DB;
  */
 class PilotStats
 {
-    public function __construct(private int $cid, private ?int $year = null) {}
+    /** All time, one calendar year, or the last so many days. */
+    public function __construct(private int $cid, private ?int $year = null, private ?int $lastDays = null) {}
 
     /** @return array<int, int> the years this pilot has landed flights in, newest first */
     public static function years(int $cid): array
@@ -88,7 +89,7 @@ class PilotStats
             ->join('passengers', 'passengers.id', '=', 'passenger_flight_history.passenger_id')
             ->where('flights.cid', $this->cid);
 
-        if ($this->year !== null) {
+        if ($this->bounds() !== null) {
             [$from, $to] = $this->bounds();
             $query->where('flights.landed_at', '>=', $from)->where('flights.landed_at', '<', $to);
         }
@@ -98,7 +99,7 @@ class PilotStats
 
     private function inPeriod(Builder $query): Builder
     {
-        if ($this->year === null) {
+        if ($this->bounds() === null) {
             return $query;
         }
 
@@ -107,9 +108,17 @@ class PilotStats
         return $query->where('landed_at', '>=', $from)->where('landed_at', '<', $to);
     }
 
-    /** @return array{0: CarbonImmutable, 1: CarbonImmutable} */
-    private function bounds(): array
+    /** @return array{0: CarbonImmutable, 1: CarbonImmutable}|null from, and up to but not including; null for all time */
+    private function bounds(): ?array
     {
+        if ($this->lastDays !== null) {
+            return [CarbonImmutable::now()->subDays($this->lastDays), CarbonImmutable::now()->addDay()];
+        }
+
+        if ($this->year === null) {
+            return null;
+        }
+
         $from = CarbonImmutable::create($this->year, 1, 1, 0, 0, 0, config('app.timezone'));
 
         return [$from, $from->addYear()];
@@ -248,7 +257,7 @@ class PilotStats
             ->whereNotNull('flights.landed_at')
             ->groupBy('flights.cid');
 
-        if ($this->year !== null) {
+        if ($this->bounds() !== null) {
             [$from, $to] = $this->bounds();
             $query->where('flights.landed_at', '>=', $from)->where('flights.landed_at', '<', $to);
         }
@@ -274,6 +283,6 @@ class PilotStats
         return FlightSession::where('cid', $this->cid)->where('relevant', true)
             ->withCount('boardedPassengers')
             ->orderByDesc('last_seen_at')
-            ->get(['id', 'callsign', 'dep', 'arr', 'aircraft_icao', 'status', 'departed_at', 'altitude', 'groundspeed', 'boarding_locked_at']);
+            ->get();
     }
 }

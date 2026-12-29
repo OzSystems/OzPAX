@@ -9,19 +9,30 @@
         /* What to do now: the flight under way, or planning the next one */
         .now { margin-top: 32px; border-radius: 18px; padding: 26px 30px; }
         .now + .now { margin-top: 14px; }
-        .now-flight { background: linear-gradient(135deg, #0D1424, #1B2540); color: #fff; }
+        /* The card's colour follows the phase of flight (FlightSession::phase); parked elsewhere, and My stats, keep the navy */
+        .now-flight { --from: #0D1424; --to: #1B2540; --dot: #4CC38A; background: linear-gradient(135deg, var(--from), var(--to)); color: #fff; }
+        .phase-boarding { --from: #14163A; --to: #33337A; --dot: #A5A8FF; }
+        .phase-closed { --from: #211808; --to: #5A4012; --dot: #FFC65C; }
+        .phase-airborne { --from: #0B2140; --to: #1D5488; --dot: #7CC7FF; }
+        .phase-diverting { --from: #2B0E0C; --to: #75241A; --dot: #FF8A7A; }
+        .phase-taxiing { --from: #0A2226; --to: #14535C; --dot: #6BE0EC; }
+        .phase-diverted { --from: #260F22; --to: #5E2450; --dot: #F59AD6; }
+        .phase-arrived { --from: #0A2419; --to: #17573A; --dot: #5EE0A0; }
         .now-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; font-size: 14.5px; color: #C7CEDD; }
         .now-top strong { color: #fff; font-size: 16px; }
         .now-state { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; color: #fff; }
-        .now-state::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #4CC38A; box-shadow: 0 0 0 4px rgba(76, 195, 138, .22); }
+        .now-state::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--dot); box-shadow: 0 0 0 4px color-mix(in srgb, var(--dot) 25%, transparent); }
         .now-route { display: grid; grid-template-columns: auto minmax(40px, 1fr) auto; align-items: center; gap: 24px; margin: 24px 0; }
         .now-icao { font-size: clamp(32px, 6vw, 52px); line-height: 1; font-weight: 700; letter-spacing: -.03em; }
         .now-name { margin-top: 6px; font-size: 14.5px; color: #C7CEDD; }
         .now-end { text-align: right; }
         .now-line { height: 2px; border-radius: 2px; background: linear-gradient(90deg, rgba(255, 138, 91, .25), var(--sky)); }
         .now-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding-top: 18px; border-top: 1px solid rgba(238, 242, 251, .14); }
+        .now-counts { flex: 1 1 280px; display: flex; flex-wrap: wrap; gap: 6px 28px; }
         .now-pax { font-size: 15px; color: #C7CEDD; }
         .now-pax b { font-size: 22px; color: #fff; font-variant-numeric: tabular-nums; }
+        .now-when { flex-basis: 100%; margin: 4px 0 0; font-size: 14.5px; color: #C7CEDD; }
+        .now-when strong { color: #fff; }
         .now-map { padding: 8px 16px; border-radius: 999px; background: rgba(238, 242, 251, .12); color: #fff; font-size: 14.5px; font-weight: 600; text-decoration: none; }
         .now-map:hover { background: rgba(238, 242, 251, .2); }
 
@@ -67,7 +78,21 @@
         .flights strong { color: var(--ink); }
         .flights small { display: block; font-size: 13px; color: var(--muted); }
         .flights .pax { text-align: right; font-variant-numeric: tabular-nums; }
+        .more-flights summary { margin-top: 14px; width: fit-content; color: var(--accent); font-size: 14.5px; font-weight: 600; cursor: pointer; }
         .none { margin: 14px 0 0; color: var(--muted); }
+
+        .section-head + .figures { margin-top: 18px; }
+        .route-map { margin: 28px 0 0; border-radius: 18px; overflow: hidden; background: #0D1424; color: #C7CEDD; }
+        .route-map svg { display: block; width: 100%; aspect-ratio: 1000 / 560; }
+        .route-line { fill: none; stroke: var(--sky); stroke-opacity: .75; stroke-linecap: round; pointer-events: none; transition: stroke-opacity .12s; }
+        .route-hit { fill: none; stroke: transparent; stroke-width: 12; }
+        .route:hover .route-line { stroke: #fff; stroke-opacity: 1; }
+        .stop { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+        .route-map text { fill: #fff; font-family: var(--sans); font-weight: 700; paint-order: stroke; stroke: #0D1424; stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+        .labels-phone { display: none; }
+        .route-map figcaption { display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 14px 24px; border-top: 1px solid rgba(238, 242, 251, .1); font-size: 14.5px; }
+        .route-map figcaption b { color: #fff; }
+        .map-key { margin-left: auto; }
 
         /* My stats */
         .years { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 28px; }
@@ -108,6 +133,10 @@
         .pager a:hover { text-decoration: underline; }
 
         @media (max-width: 760px) {
+            .route-map svg { aspect-ratio: 1000 / 760; }
+            .labels-wide { display: none; }
+            .labels-phone { display: inline; }
+            .map-key { margin-left: 0; }
             .tops { grid-template-columns: minmax(0, 1fr); }
             .chart { padding-inline: 10px; }
             .col-label, .months { font-size: 10.5px; }
@@ -132,9 +161,9 @@
 @section('content')
     <div data-panel data-title="Dashboard" data-url="{{ route('dashboard') }}" @if ($tab !== 'dashboard') hidden @endif>
     @foreach ($live as $session)
-        <section class="now now-flight" aria-label="Flying now">
+        <section class="now now-flight phase-{{ $session->phase($liveAirports[$session->arr] ?? null) }}" aria-label="Flying now">
             <div class="now-top">
-                <span class="now-state">{{ $session->status === 'airborne' ? 'In the air'.($session->altitude ? ' at '.$n($session->altitude).' ft' : '') : ($session->boarding_locked_at ? 'Doors closed' : 'Boarding') }}</span>
+                <span class="now-state">{{ $session->stateLabel($liveAirports[$session->arr] ?? null) }}</span>
                 <span><strong>{{ $session->callsign }}</strong>@if ($session->aircraft_icao) &middot; {{ $session->aircraft_icao }}@endif</span>
             </div>
             <div class="now-route">
@@ -149,7 +178,23 @@
                 </div>
             </div>
             <div class="now-foot">
-                <span class="now-pax"><b>{{ $n($session->boarded_passengers_count) }}</b> {{ Str::plural('passenger', $session->boarded_passengers_count) }} on board</span>
+                <div class="now-counts">
+                    <span class="now-pax"><b>{{ $n($session->boarded_passengers_count) }}</b> {{ Str::plural('passenger', $session->boarded_passengers_count) }} on board</span>
+                    @if ($session->landed_at)
+                        <p class="now-when">Passengers get off once you've been stopped for {{ config('passengers.deboard_after_stationary_minutes') }} minutes</p>
+                    @endif
+                    @if ($t = $terminal[$session->id] ?? null)
+                        <span class="now-pax"><b>{{ $n($t['direct']) }}</b> waiting to fly direct</span>
+                        <span class="now-pax"><b>{{ $n($t['connecting']) }}</b> waiting to connect at {{ $session->arr }}</span>
+                        <p class="now-when">
+                            @if ($t['boards_at'])
+                                Passengers board at <strong>{{ $t['boards_at']->format('H:i') }}Z</strong>, or as soon as you push back
+                            @else
+                                Passengers board as soon as you push back
+                            @endif
+                        </p>
+                    @endif
+                </div>
                 <a class="now-map" href="{{ route('live') }}">Open the live map</a>
             </div>
         </section>
@@ -168,6 +213,11 @@
         </details>
     @endif
 
+    <div class="section-head">
+        <h2>Your last {{ $recentDays }} days</h2>
+        @if ($everFlown)<a href="{{ route('my-stats') }}">All flights and stats</a>@endif
+    </div>
+
     <dl class="figures" aria-label="My figures">
         <div class="figure"><dt>Passengers flown</dt><dd>{{ $n($summary['pax']) }}</dd></div>
         <div class="figure"><dt>Flights</dt><dd>{{ $n($summary['flights']) }}</dd></div>
@@ -175,23 +225,26 @@
         <div class="figure"><dt>Pilot ranking</dt><dd>@if ($rank)#{{ $n($rank['position']) }}<small>of {{ $n($rank['pilots']) }}</small>@else&ndash;@endif</dd></div>
     </dl>
 
+    @if ($map['airports'] !== [])
+        @include('dashboard.map')
+    @endif
+
     <div class="section-head">
         <h2>Recent flights</h2>
-        @if ($recent->isNotEmpty())<a href="{{ route('my-stats') }}">All flights and stats</a>@endif
+        @if ($recent->isNotEmpty())<span class="sub">Last {{ $recentDays }} days</span>@endif
     </div>
-    @if ($recent->isEmpty())
+    @if ($recent->isEmpty() && $everFlown)
+        <p class="none">No flights in the last {{ $recentDays }} days. Older ones are in <a href="{{ route('my-stats') }}">My stats</a>.</p>
+    @elseif ($recent->isEmpty())
         <p class="none">No flights yet. File a flight plan to or from an airport in VATPAC airspace, and your flight shows here once you land.</p>
     @else
-        <ul class="flights">
-            @foreach ($recent as $f)
-                <li>
-                    <div><strong>{{ $f->dep }} &rarr; {{ $f->arr }}</strong><small>{{ collect([$airport($f->dep), $airport($f->arr)])->filter()->implode(' to ') }}</small></div>
-                    <div>{{ $f->callsign }}<small>{{ $f->aircraft_icao }}</small></div>
-                    <div class="when">{{ $f->landed_at->format('j M Y') }}<small>landed {{ $f->landed_at->format('H:i') }}Z</small></div>
-                    <div class="pax"><strong>{{ $n($f->pax) }}</strong><small>{{ Str::plural('passenger', $f->pax) }}</small></div>
-                </li>
-            @endforeach
-        </ul>
+        @include('dashboard.flights', ['flights' => $recent->take($recentShown)])
+        @if ($recent->count() > $recentShown)
+            <details class="more-flights">
+                <summary>Show {{ $n($recent->count() - $recentShown) }} more</summary>
+                @include('dashboard.flights', ['flights' => $recent->skip($recentShown)])
+            </details>
+        @endif
     @endif
     </div>
 
