@@ -1,5 +1,7 @@
 // The dashboard and My stats are two tabs of one page. Tabs swap in place; a year, a page of the log or a plan fetches
 // only its own part of the page (DashboardController, X-Fragment). Without this script every link still works, as a page load.
+import { startRouteMaps } from './route-map.js';
+
 const panels = Object.fromEntries([...document.querySelectorAll('[data-panel]')].map((el) => {
     const swap = el.querySelector('[data-fragment]');
 
@@ -35,7 +37,10 @@ async function show(url, push) {
             if (!response.ok || response.redirected) throw new Error(`HTTP ${response.status}`);
             const html = await response.text();
             if (request.signal.aborted) return false;
+            const unfolded = [...panel.swap.querySelectorAll('details[data-keep][open]')].map((el) => el.dataset.keep);
             panel.swap.innerHTML = html;
+            for (const el of panel.swap.querySelectorAll('details[data-keep]')) el.open = unfolded.includes(el.dataset.keep);
+            startRouteMaps();
             panel.query = url.search;
         } catch (e) {
             // Replaced by a newer click, or something only a page load can sort out (signed out, too many requests)
@@ -92,5 +97,7 @@ document.addEventListener('submit', async (e) => {
     panels[url.pathname].query = null;
     if (await show(url, true)) document.querySelector('.plan-results h3')?.focus({ preventScroll: true });
 });
+
+startRouteMaps();
 
 window.addEventListener('popstate', () => show(new URL(location.href), false));

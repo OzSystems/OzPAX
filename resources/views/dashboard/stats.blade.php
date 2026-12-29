@@ -66,27 +66,25 @@
         <div class="figure"><dt>Airports</dt><dd>{{ $n($s['airports']) }}</dd><dd class="note">on {{ $n($s['routes']) }} {{ Str::plural('route', $s['routes']) }}</dd></div>
     </dl>
 
+    @php($span = $year === null ? 'The last twelve months' : $year)
     <div class="section-head">
-        <h2>Passengers by month</h2>
-        <span class="sub">{{ $year === null ? 'The last twelve months' : $year }}</span>
+        <h2>Flights by month</h2>
+        <span class="sub">{{ $span }}</span>
     </div>
-    @php($peak = max(1, max(array_column($monthly, 'pax'))))
-    <div class="panel chart">
-        <div class="cols">
-            @foreach ($monthly as $m)
-                <div class="col {{ $m['pax'] === 0 ? 'empty' : '' }}" style="--h: {{ round($m['pax'] / $peak * 100, 1) }}%" tabindex="0">
-                    <span class="col-bar"></span>
-                    @if ($m['pax'] > 0)<span class="col-label">{{ $n($m['pax']) }}</span>@endif
-                    <span class="tip">{{ $m['long'] }}: {{ $n($m['pax']) }} {{ Str::plural('passenger', $m['pax']) }} on {{ $n($m['flights']) }} {{ Str::plural('flight', $m['flights']) }}</span>
-                </div>
-            @endforeach
+    @include('dashboard.months', ['key' => 'flights', 'from' => $flightsSince])
+
+    @if ($map['airports'] !== [])
+        <div class="section-head">
+            <h2>Routes flown</h2>
+            <span class="sub">{{ ucfirst($period) }}</span>
         </div>
-        <div class="months">
-            @foreach ($monthly as $m)
-                <span class="{{ $m['current'] ? 'this-month' : '' }}">{{ $m['label'] }}</span>
-            @endforeach
-        </div>
-    </div>
+        @include('dashboard.map')
+    @endif
+
+    <details class="fold" data-keep="passengers-by-month">
+        <summary><h2>Passengers by month</h2><span class="sub">{{ $span }}</span></summary>
+        @include('dashboard.months', ['key' => 'pax', 'from' => $passengersSince])
+    </details>
 
     <div class="section-head"><h2>Personal bests</h2></div>
     <ul class="flights bests">

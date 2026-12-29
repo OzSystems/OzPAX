@@ -32,6 +32,9 @@
         <h3 tabindex="-1">Suggested flights</h3>
         <p class="sub">
             {{ $plan['aircraft'] ? $plan['aircraft']->name.', '.$n($plan['seats']).' seats' : ($input['aircraft'] ? $input['aircraft'].' is not one we know, so '.$n($plan['seats']).' seats are assumed' : $n($plan['seats']).' seats assumed - pick an aircraft type for your own figure') }}.
+            @if ($plan['range_nm'] !== null)
+                Only flights within its range of about {{ $n($plan['range_nm']) }} nm are shown.
+            @endif
             @foreach ($rerouted as $end => $icao)
                 {{ $input[$end] }} flies as {{ $icao }}, the nearest international destination.
             @endforeach
@@ -39,7 +42,9 @@
 
         @if ($plan['routes'] === [])
             <p class="none">
-                @if ($input['dep'])
+                @if ($plan['too_far_nm'] !== null)
+                    {{ $rerouted['dep'] ?? $input['dep'] }} to {{ $rerouted['arr'] ?? $input['arr'] }} is {{ $n($plan['too_far_nm']) }} nm, too far for the {{ $plan['aircraft']?->name ?? $input['aircraft'] }}. Try leaving the arrival open, or another aircraft.
+                @elseif ($input['dep'])
                     Nobody waiting at {{ $rerouted['dep'] ?? $input['dep'] }} would board a flight {{ $input['arr'] ? 'to '.($rerouted['arr'] ?? $input['arr']) : 'within that distance' }} right now. Try leaving the arrival open, or another departure.
                 @else
                     No flight carries any waiting passengers{{ $input['max_nm'] ? ' within '.$n($input['max_nm']).' nm' : '' }}{{ $input['arr'] ? ' to '.($rerouted['arr'] ?? $input['arr']) : '' }} right now.

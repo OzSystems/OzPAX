@@ -221,17 +221,50 @@ class StatsTest extends TestCase
         $this->assertSame(['YSSY' => 3, 'YMML' => 2], array_column($map['airports'], 'visits', 'icao'));
         $this->assertSame([1, 2], array_column($map['routes'], 'flights'));
         $this->assertTrue($map['overseas']);
-        $this->assertSame(['YSSY', 'YMML'], array_column($map['labels']['wide'], 'icao'));
+        // Cropped to the two airports, not the whole country
+        $this->assertLessThan(400, $map['view']['w']);
+        foreach ($map['airports'] as $a) {
+            $this->assertTrue($a['x'] > $map['view']['x'] && $a['x'] < $map['view']['x'] + $map['view']['w'] && $a['y'] > $map['view']['y'] && $a['y'] < $map['view']['y'] + $map['view']['h']);
+        }
 
         // My stats still has everything
         $this->assertSame(4, $response->viewData('stats')['summary']['flights']);
     }
 
+    public function test_my_stats_lists_the_top_three_six_flights_a_page_and_a_map_of_every_route(): void
+    {
+        foreach (['YPPH' => [-31.94, 115.967], 'YPAD' => [-34.945, 138.531], 'YBCS' => [-16.886, 145.755]] as $icao => [$lat, $lon]) {
+            Airport::create(['icao' => $icao, 'name' => $icao, 'lat' => $lat, 'lon' => $lon, 'is_vatpac' => true]);
+        }
+        foreach (['YMML', 'YBBN', 'YPPH', 'YPAD', 'YBCS', 'YMML', 'YBBN'] as $i => $to) {
+            $this->flight(self::ME, "QFA{$i}", 'YSSY', $to, '2026-10-0'.($i + 1).' 08:00');
+        }
+
+        $response = $this->actingAs($this->user())->get('/dashboard/stats', ['X-Fragment' => 'stats'])->assertOk()->assertSee('Routes flown')->assertSee('Page 1 of 2');
+
+        foreach (['routes', 'airports'] as $list) {
+            $this->assertCount(3, $response->viewData($list));
+        }
+        $this->assertCount(6, $response->viewData('flights')->items());
+        $this->assertCount(6, $response->viewData('map')['airports']);
+    }
+
+    public function test_months_before_anything_was_recorded_say_so(): void
+    {
+        $this->flight(self::SOMEONE_ELSE, 'VOZ1', 'YSSY', 'YMML', '2026-07-27 08:00');
+        $this->flight(self::ME, 'QFA401', 'YSSY', 'YMML', '2026-10-02 08:00', [$this->passenger('YMML')]);
+
+        // Jan to June 2026 have no flights recorded by anyone; passengers started on 24 August, so July is missing too
+        $this->actingAs($this->user())->get('/dashboard/stats', ['X-Fragment' => 'stats'])->assertOk()
+            ->assertSeeInOrder(['Flights by month', 'grid-column: span 6', 'No data available before 27 Jul 2026', 'Routes flown', 'Passengers by month', 'grid-column: span 7', 'No data available before 24 Aug 2026'], false);
+    }
+
     public function test_with_only_older_flights_the_dashboard_points_to_my_stats(): void
     {
         $this->flight(self::ME, 'QFA500', 'YBBN', 'YMML', '2026-10-10 08:00');
-        $this->actingAs($this->user())->get('/dashboard')->assertOk()
-            ->assertSee('No flights in the last 30 days')->assertDontSee('class="route-map"', false);
+        $response = $this->actingAs($this->user())->get('/dashboard')->assertOk()->assertSee('No flights in the last 30 days');
+        $this->assertSame([], $response->viewData('map')['airports']);
+        $this->assertSame(1, substr_count($response->getContent(), 'class="route-map"')); // only on My stats
     }
 
     public function test_the_dashboard_offers_the_next_flight_until_one_is_under_way(): void

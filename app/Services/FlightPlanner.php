@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Suggests the flights that would carry the most passengers waiting now, for a pilot choosing what to fly. Each
  * route is weighed by boarding's own rules (PassengerBoardingEngine::wouldBoard) as if it were the only flight
- * boarding there, so a route that suits connecting passengers counts them too.
+ * boarding there, so a route that suits connecting passengers counts them too. Routes beyond the aircraft's range
+ * (AircraftType::RANGE_NM) are left out.
  */
 class FlightPlanner
 {
@@ -25,12 +26,16 @@ class FlightPlanner
     ) {}
 
     /**
-     * @return array{seats: int, aircraft: ?AircraftType, routes: array<int, array<string, mixed>>}
+     * @param  bool  $withinRange  false for a flight already filed, which is flown whatever its length
+     * @return array{seats: int, aircraft: ?AircraftType, range_nm: ?int, too_far_nm: ?int, routes: array<int, array<string, mixed>>} too_far_nm: the length of the route asked for, when it's beyond the range
      */
-    public function plan(?string $dep, ?string $arr, ?string $aircraft, ?int $maxNm, int $limit = 10): array
+    public function plan(?string $dep, ?string $arr, ?string $aircraft, ?int $maxNm, int $limit = 10, bool $withinRange = true): array
     {
         $type = $aircraft !== null ? AircraftType::where('icao_type', $aircraft)->first() : null;
         $seats = $type?->max_pax ?? AircraftType::FALLBACK_MAX_PAX;
+
+        $range = $withinRange ? (AircraftType::RANGE_NM[$aircraft] ?? null) : null;
+        $tooFar = null;
 
         $waiting = $this->waitingGroups($dep);
 
@@ -79,6 +84,14 @@ class FlightPlanner
                     continue;
                 }
 
+                if ($range !== null && $distance !== null && $distance > $range) {
+                    if ($dep !== null && $arr !== null) {
+                        $tooFar = (int) round($distance);
+                    }
+
+                    continue;
+                }
+
                 $board = $this->engine->wouldBoard($from, $to, $groups, $airports, $international);
                 $wanting = $board['direct'] + $board['connecting'];
 
@@ -108,7 +121,7 @@ class FlightPlanner
 
         usort($routes, fn (array $a, array $b) => [$b['estimate'], $b['wanting'], $a['distance_nm'] ?? PHP_INT_MAX] <=> [$a['estimate'], $a['wanting'], $b['distance_nm'] ?? PHP_INT_MAX]);
 
-        return ['seats' => $seats, 'aircraft' => $type, 'routes' => array_slice($routes, 0, $limit)];
+        return ['seats' => $seats, 'aircraft' => $type, 'range_nm' => $range, 'too_far_nm' => $tooFar, 'routes' => array_slice($routes, 0, $limit)];
     }
 
     /**

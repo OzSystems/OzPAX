@@ -2,6 +2,9 @@
 
 return [
 
+    // The first day passengers were carried. My stats says there is no data before it.
+    'recorded_since' => '2026-08-24',
+
     // Most flights a trip may take, in routing and in boarding (a passenger
     // who has flown max_hops - 1 times only boards a flight to their
     // destination). Must match the largest key in hop_distribution.
