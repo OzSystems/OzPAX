@@ -23,6 +23,9 @@ use Illuminate\Support\Facades\DB;
  */
 class PilotStats
 {
+    /** Routes, airports and aircraft listed. */
+    private const TOP = 3;
+
     /** All time, one calendar year, or the last so many days. */
     public function __construct(private int $cid, private ?int $year = null, private ?int $lastDays = null) {}
 
@@ -165,7 +168,15 @@ class PilotStats
         ];
     }
 
-    /** @return array<int, array{label: string, flights: int, pax: int}> twelve months: the year chosen, or the last twelve */
+    /** When OzPax first recorded a flight, by anyone: there's nothing to show before. */
+    public static function flightsSince(): ?CarbonImmutable
+    {
+        $first = Flight::whereNotNull('landed_at')->min('landed_at');
+
+        return $first !== null ? CarbonImmutable::parse($first)->startOfDay() : null;
+    }
+
+    /** @return array<int, array{label: string, long: string, end: CarbonImmutable, flights: int, pax: int, current: bool}> twelve months: the year chosen, or the last twelve */
     private function monthly(Collection $flights): array
     {
         $start = $this->year !== null
@@ -181,6 +192,7 @@ class PilotStats
             return [
                 'label' => $month->format('M'),
                 'long' => $month->format('F Y'),
+                'end' => $month->addMonth(),
                 'flights' => $inMonth->count(),
                 'pax' => (int) $inMonth->sum('pax'),
                 'current' => $month->isSameMonth(CarbonImmutable::now()),
@@ -198,7 +210,7 @@ class PilotStats
                 'pax' => (int) $group->sum('pax'),
                 'distance_nm' => $group->first()->distance_nm,
             ])
-            ->sortByDesc(fn ($r) => [$r['flights'], $r['pax']])->take(8)->values();
+            ->sortByDesc(fn ($r) => [$r['flights'], $r['pax']])->take(self::TOP)->values();
     }
 
     private function airports(Collection $flights, Collection $airports): Collection
@@ -212,7 +224,7 @@ class PilotStats
             }
         }
 
-        return collect($movements)->sortByDesc(fn ($a) => [$a['departures'] + $a['arrivals'], $a['pax']])->take(8)->values();
+        return collect($movements)->sortByDesc(fn ($a) => [$a['departures'] + $a['arrivals'], $a['pax']])->take(self::TOP)->values();
     }
 
     private function aircraft(Collection $flights): Collection
@@ -227,7 +239,7 @@ class PilotStats
                 'pax' => (int) $group->sum('pax'),
                 'minutes' => (int) $group->sum('minutes'),
             ])
-            ->sortByDesc(fn ($a) => [$a['flights'], $a['pax']])->take(8)->values();
+            ->sortByDesc(fn ($a) => [$a['flights'], $a['pax']])->take(self::TOP)->values();
     }
 
     /** The passengers who have flown with this pilot more than once. */

@@ -43,6 +43,8 @@ class PlanFlightController extends Controller
         return response()->json([
             'seats' => $plan['seats'],
             'aircraft' => $plan['aircraft'] ? ['icao' => $plan['aircraft']->icao_type, 'name' => $plan['aircraft']->name, 'max_pax' => $plan['aircraft']->max_pax] : null,
+            'range_nm' => $plan['range_nm'],
+            'too_far_nm' => $plan['too_far_nm'],
             'rerouted' => array_filter(['dep' => $reroutedDep !== $dep ? $reroutedDep : null, 'arr' => $reroutedArr !== $arr ? $reroutedArr : null]),
             'routes' => array_map(fn (array $route) => array_intersect_key($route, array_flip([
                 'dep', 'arr', 'dep_name', 'arr_name', 'distance_nm', 'waiting', 'wanting', 'direct', 'connecting', 'estimate', 'flown_8w',

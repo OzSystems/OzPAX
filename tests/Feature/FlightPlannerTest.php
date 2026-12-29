@@ -74,6 +74,30 @@ class FlightPlannerTest extends TestCase
         $this->assertSame(['YMML'], array_column($short['routes'], 'arr'));
     }
 
+    public function test_flights_beyond_the_aircrafts_range_are_left_out(): void
+    {
+        Airport::create(['icao' => 'YPPH', 'name' => 'Perth', 'lat' => -31.940, 'lon' => 115.967, 'is_vatpac' => true, 'tier' => 1]);
+        AircraftType::create(['icao_type' => 'DH8D', 'name' => 'Dash 8 Q400', 'max_pax' => 78, 'is_estimate' => false]);
+        AircraftType::create(['icao_type' => 'B738', 'name' => 'Boeing 737-800', 'max_pax' => 189, 'is_estimate' => false]);
+        $this->flights('YSSY', 'YPPH', 20);
+        $this->flights('YSSY', 'YMML', 20);
+        $this->waiting('YSSY', 'YPPH', 6);
+        $this->waiting('YSSY', 'YMML', 2);
+
+        $arrivals = fn (?string $aircraft) => array_column(app(FlightPlanner::class)->plan('YSSY', null, $aircraft, null)['routes'], 'arr');
+        $this->assertNotContains('YPPH', $arrivals('DH8D'));
+        $this->assertContains('YMML', $arrivals('DH8D'));
+        $this->assertContains('YPPH', $arrivals('B738'));
+        $this->assertContains('YPPH', $arrivals(null));
+        $this->assertContains('YPPH', $arrivals('ZZZZ')); // no range known, so no limit
+
+        // A flight already filed counts its passengers whatever its length
+        $this->assertSame(6, app(FlightPlanner::class)->plan('YSSY', 'YPPH', 'DH8D', null, 1, withinRange: false)['routes'][0]['direct']);
+
+        $this->actingAs($this->user())->get('/dashboard?dep=YSSY&aircraft=DH8D')->assertOk()->assertSeeText('Only flights within its range of about 1,100 nm are shown.');
+        $this->actingAs($this->user())->get('/dashboard?dep=YSSY&arr=YPPH&aircraft=DH8D')->assertOk()->assertSeeText('nm, too far for the Dash 8 Q400.');
+    }
+
     public function test_the_page_needs_a_sign_in_and_shows_suggestions(): void
     {
         $this->flights('YSSY', 'YMML', 20);

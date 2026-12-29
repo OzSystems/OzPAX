@@ -88,6 +88,37 @@ class AircraftType extends Model
         'B74F' => ['name' => 'Boeing 747-400F', 'max_pax' => 2],
     ];
 
+    /**
+     * About how far each type flies with a full cabin, in nautical miles, from published figures for its
+     * longer-range versions. The planner leaves out longer flights; a type not listed has no limit.
+     */
+    public const RANGE_NM = [
+        // Regional / GA
+        'C172' => 640, 'C182' => 900, 'C208' => 1070, 'PA28' => 600, 'PA31' => 1000, 'PA44' => 800, 'SR22' => 1000,
+        'BE20' => 1500, 'BE9L' => 1200, 'B350' => 1550, 'GA8' => 700, 'BE58' => 1300, 'DA42' => 1000, 'DA62' => 1250, 'PC12' => 1800,
+
+        // Turboprop regional
+        'AT72' => 760, 'AT76' => 760, 'AT45' => 840, 'AT46' => 730, 'SF34' => 940,
+        'DH8A' => 1150, 'DH8B' => 1080, 'DH8C' => 920, 'DH8D' => 1100,
+
+        // Regional jet
+        'E170' => 2150, 'E175' => 2200, 'E190' => 2450, 'E195' => 2300,
+        'CRJ2' => 1700, 'CRJ7' => 1430, 'CRJ9' => 1550, 'CRJX' => 1650,
+        'BCS1' => 3450, 'BCS3' => 3400, 'F70' => 1800, 'F100' => 1700, 'B712' => 2060,
+
+        // Narrowbody
+        'A319' => 3700, 'A320' => 3300, 'A321' => 3200, 'A20N' => 3400, 'A21N' => 4000,
+        'B733' => 2250, 'B734' => 2100, 'B737' => 3000, 'B738' => 2935, 'B739' => 2950, 'B38M' => 3500, 'B39M' => 3300, 'B752' => 3900,
+
+        // Widebody
+        'A332' => 7250, 'A333' => 6350, 'A339' => 7200, 'A343' => 7300, 'A346' => 7800, 'A359' => 8300, 'A35K' => 8700, 'A388' => 8000,
+        'B703' => 5000, 'B742' => 6800, 'B744' => 7260, 'B748' => 7730, 'B762' => 6590, 'B763' => 5990, 'B764' => 5625,
+        'B772' => 7065, 'B77L' => 8555, 'B77W' => 7370, 'B788' => 7305, 'B789' => 7565, 'B78X' => 6330,
+
+        // Freighters
+        'B77F' => 4970, 'B74F' => 4445,
+    ];
+
     protected $fillable = [
         'icao_type',
         'name',

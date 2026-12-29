@@ -12,6 +12,7 @@ use App\Services\FlightPlanner;
 use App\Services\InternationalDestinationRouter;
 use App\Services\PilotStats;
 use App\Services\RouteMap;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -32,7 +33,7 @@ class DashboardController extends Controller
         'my-stats' => 'My stats',
     ];
 
-    private const PER_PAGE = 25;
+    private const PER_PAGE = 6;
 
     /** The dashboard's figures, map and flights cover this many days; My stats has the rest. */
     private const RECENT_DAYS = 30;
@@ -94,7 +95,7 @@ class DashboardController extends Controller
         $dep = $this->router->reroute($session->dep, $coords);
         $arr = $this->router->reroute($session->arr, $coords);
 
-        $route = $dep === null || $arr === null ? null : ($this->planner->plan($dep, $arr, $session->aircraft_icao, null, 1)['routes'][0] ?? null);
+        $route = $dep === null || $arr === null ? null : ($this->planner->plan($dep, $arr, $session->aircraft_icao, null, 1, withinRange: false)['routes'][0] ?? null);
         $boardsAt = Cache::get(RecordVatsimFlights::BOARDING_TIMES_KEY)[$session->id] ?? null;
 
         return [
@@ -120,7 +121,16 @@ class DashboardController extends Controller
             ['path' => route('my-stats'), 'query' => array_filter(['year' => $year])],
         );
 
-        return [...$stats, 'flights' => $flights, 'cid' => $cid, 'year' => $year, 'years' => $years];
+        return [
+            ...$stats,
+            'flights' => $flights,
+            'map' => $this->routeMap->build($stats['flights']),
+            'flightsSince' => PilotStats::flightsSince(),
+            'passengersSince' => CarbonImmutable::parse(config('passengers.recorded_since')),
+            'cid' => $cid,
+            'year' => $year,
+            'years' => $years,
+        ];
     }
 
     /** The planner: the flights that would carry the most of the passengers waiting now, once asked (FlightPlanner). */
