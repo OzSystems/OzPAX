@@ -33,6 +33,12 @@ class RecordVatsimFlights implements ShouldQueue
     /** The last poll that got through everyone: when it was, and when its positions are from (FlightSession::onNetwork, the live map). */
     public const LAST_POLL_KEY = 'record-vatsim-flights:last-poll';
 
+    /** When each flight still boarding will board if it hasn't moved by then, as of the last poll: session id => ISO time. */
+    public const BOARDING_TIMES_KEY = 'record-vatsim-flights:boarding-times';
+
+    /** @var array<int, string> */
+    private array $boardingTimes = [];
+
     public $timeout = 60;
 
     public $tries = 1;
@@ -44,7 +50,7 @@ class RecordVatsimFlights implements ShouldQueue
     private const LANDED_GROUNDSPEED_KT = 40;
 
     // How close counts as "at" an airport, for landings and for being parked at the departure.
-    private const AIRPORT_PROXIMITY_RADIUS_NM = 3;
+    public const AIRPORT_PROXIMITY_RADIUS_NM = 3;
 
     // No flight averages more than this airport to airport (an airliner in a
     // strong jetstream is around 650). Anything faster is not one flight
@@ -105,7 +111,72 @@ class RecordVatsimFlights implements ShouldQueue
             'positions_at' => $this->positionsFrom($pilots, $now),
         ]);
 
-        $this->pruneDisconnected($boardingEngine, $now);
+        Cache::put(self::BOARDING_TIMES_KEY, $this->boardingTimes, now()->addMinutes(10));
+
+        $this->pruneDisconnected($boardingEngine, $router, $airportRecords, $now);
+    }
+
+    /**
+     * Where the flight was going before its destination changed in the air; null if it hasn't, or it changed back.
+     * After parking it stays until the pilot refiles or takes off again. A new departure too is their next flight
+     * filed early, not a diversion.
+     */
+    private function divertedFrom(FlightSession $session, ?string $dep, ?string $arr, bool $isAirborneNow): ?string
+    {
+        $refiled = $session->exists && ($session->dep !== $dep || $session->arr !== $arr);
+
+        if ($session->status !== 'airborne') {
+            return $refiled || $isAirborneNow ? null : $session->diverted_from;
+        }
+
+        if (! $refiled || $arr === null) {
+            return $session->diverted_from;
+        }
+
+        $original = $session->diverted_from ?? $session->arr;
+
+        return $session->dep !== $dep || $original === $arr ? null : $original;
+    }
+
+    /** Whether a landed aircraft has stood still long enough for its passengers to get off. */
+    private function hasParked(FlightSession $session, Carbon $now): bool
+    {
+        // A few seconds' grace, as polls aren't exactly a minute apart
+        return $session->stationary_since !== null && $session->stationary_since->lte(
+            $now->copy()->subMinutes((int) config('passengers.deboard_after_stationary_minutes'))->addSeconds(10)
+        );
+    }
+
+    /**
+     * Ends a landed flight: it's recorded as of touchdown, and its passengers get off.
+     *
+     * @param  array<string, array{lat: float, lon: float}>  $airportRecords
+     */
+    private function completeLandedFlight(FlightSession $session, InternationalDestinationRouter $router, array $airportRecords, PassengerBoardingEngine $boardingEngine): void
+    {
+        // Only flights we watched from takeoff to landing are recorded.
+        if ($session->departed_at !== null) {
+            $this->recordCompletedFlight($session, $session->landed_at, $router, $airportRecords, $boardingEngine,
+                $session->landed_icao !== $session->arr ? $session->landed_icao : null);
+        }
+
+        $session->delete();
+    }
+
+    /** The session a pilot carries on with after a flight: parked, with the plan filed now. */
+    private function parkedAfter(FlightSession $landed, ?string $dep, ?string $arr, bool $atDeparture): FlightSession
+    {
+        $refiled = $landed->dep !== $dep || $landed->arr !== $arr;
+
+        $parked = $landed->replicate(['departed_at', 'landed_at', 'landed_icao', 'stationary_since', 'boarding_locked_at'])->forceFill([
+            'dep' => $dep,
+            'arr' => $arr,
+            'connected_on_ground' => $atDeparture,
+            'diverted_from' => $refiled ? null : $landed->diverted_from,
+        ]);
+        $parked->save();
+
+        return $parked;
     }
 
     /** When VATSIM last heard from anyone in this feed, which is when the feed is from: a unix time. */
@@ -156,10 +227,39 @@ class RecordVatsimFlights implements ShouldQueue
             $this->takeOverDroppedSession($session, $dep, $arr, $now);
         }
 
-        $wasAirborne = $session->status === 'airborne';
-        $wasOnGround = $session->exists && $session->status === 'on_ground';
         $groundspeed = (int) ($pilot->groundspeed ?? 0);
         $isAirborneNow = $groundspeed >= self::AIRBORNE_GROUNDSPEED_KT;
+
+        if ($session->landed_at !== null) {
+            $session->fill([
+                'lat' => $pilot->latitude ?? null,
+                'lon' => $pilot->longitude ?? null,
+                'altitude' => $pilot->altitude ?? null,
+                'groundspeed' => $groundspeed,
+                'heading' => $pilot->heading ?? null,
+                'last_seen_at' => $now,
+                'stationary_since' => $groundspeed <= config('passengers.taxi_groundspeed_kt') ? ($session->stationary_since ?? $now) : null,
+            ]);
+
+            // Still taxiing in. The plan is left as flown, as they may already have filed their next one.
+            if (! $isAirborneNow && ! $this->hasParked($session, $now)) {
+                $session->save();
+
+                return;
+            }
+
+            // Parked, or off again without parking: that flight is over, and they carry on from here
+            $this->completeLandedFlight($session, $router, $airportRecords, $boardingEngine);
+            $session = $this->parkedAfter($session, $dep, $arr, $this->isAtAirport($pilot, $dep, $airportRecords));
+        }
+
+        $wasAirborne = $session->status === 'airborne';
+        $wasOnGround = $session->exists && $session->status === 'on_ground';
+
+        $divertedFrom = $this->divertedFrom($session, $dep, $arr, $isAirborneNow);
+        if ($session->diverted_from !== $divertedFrom) {
+            $session->diverted_from = $divertedFrom;
+        }
 
         $session->dep = $dep;
         $session->arr = $arr;
@@ -216,14 +316,20 @@ class RecordVatsimFlights implements ShouldQueue
         }
 
         if ($landed) {
-            // Only flights we watched from takeoff to landing are recorded.
-            if ($session->departed_at !== null) {
-                $this->recordCompletedFlight($session, $now, $router, $airportRecords, $boardingEngine, $divertedTo);
-            }
-
-            if ($session->exists) {
-                $session->delete();
-            }
+            // Down, but everyone stays on board until it has parked (see hasParked)
+            $session->status = 'on_ground';
+            $session->landed_at = $now;
+            $session->landed_icao = $divertedTo ?? $arr;
+            $session->stationary_since = $groundspeed <= config('passengers.taxi_groundspeed_kt') ? $now : null;
+            // Nobody boards a flight that has just landed, even if its own departure was missed
+            $session->boarding_locked_at ??= $now;
+            // Landing back at the departure without refiling isn't a diversion: they can board and go again
+            $session->diverted_from = match ($divertedTo) {
+                null => $session->diverted_from,
+                $dep => null,
+                default => $session->diverted_from ?? $arr,
+            };
+            $session->save();
 
             return;
         }
@@ -256,6 +362,8 @@ class RecordVatsimFlights implements ShouldQueue
             if ($locked) {
                 $session->boarding_locked_at = $now;
                 $session->save();
+            } elseif (($boards = $boardingEngine->boardingTime($plan->deptime ?? null, $now)) !== null) {
+                $this->boardingTimes[$session->id] = $boards->toIso8601String();
             }
         }
     }
@@ -409,6 +517,10 @@ class RecordVatsimFlights implements ShouldQueue
             'last_seen_at' => $now,
         ])->save();
 
+        if ($dropped->diverted_from !== null || $dropped->landed_at !== null) {
+            $session->update($dropped->only(['diverted_from', 'landed_at', 'landed_icao', 'stationary_since']));
+        }
+
         $ids = Passenger::where('boarded_flight_session_id', $dropped->id)->pluck('id');
         Passenger::whereIn('id', $ids)->update(['boarded_flight_session_id' => $session->id]);
         BoardingDecision::where('flight_session_id', $dropped->id)->update(['flight_session_id' => $session->id]);
@@ -421,12 +533,20 @@ class RecordVatsimFlights implements ShouldQueue
         Log::info("RecordVatsimFlights: {$session->callsign} reconnected after about {$away} min - carried on the flight with {$ids->count()} passenger(s).");
     }
 
-    private function pruneDisconnected(PassengerBoardingEngine $boardingEngine, Carbon $now): void
+    /** @param  array<string, array{lat: float, lon: float}>  $airportRecords */
+    private function pruneDisconnected(PassengerBoardingEngine $boardingEngine, InternationalDestinationRouter $router, array $airportRecords, Carbon $now): void
     {
         // Off the network for longer than the grace period: the flight is over (see takeOverDroppedSession)
         $stale = FlightSession::where('last_seen_at', '<', $now->copy()->subMinutes(config('passengers.reconnect_grace_minutes')))->get();
 
         foreach ($stale as $session) {
+            // Left after landing, parked or not: they got there
+            if ($session->landed_at !== null) {
+                $this->completeLandedFlight($session, $router, $airportRecords, $boardingEngine);
+
+                continue;
+            }
+
             $boardingEngine->handleDisconnect($session);
             $session->delete();
         }

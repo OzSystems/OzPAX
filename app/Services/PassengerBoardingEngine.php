@@ -563,26 +563,34 @@ class PassengerBoardingEngine
             ->values();
     }
 
-    /**
-     * deptime is HHMM UTC with no date; more than 6 hours past means tomorrow.
-     */
     private function withinDeptimeWindow(?string $deptime, Carbon $now): bool
     {
+        $boards = $this->boardingTime($deptime, $now);
+
+        return $boards !== null && $now->greaterThanOrEqualTo($boards);
+    }
+
+    /**
+     * When a flight still parked boards, from its filed departure time; null if none is filed. deptime is HHMM UTC
+     * with no date; more than 6 hours past means tomorrow.
+     */
+    public function boardingTime(?string $deptime, Carbon $now): ?Carbon
+    {
         if (empty($deptime) || $deptime === '0000') {
-            return false;
+            return null;
         }
 
         $deptime = str_pad((string) $deptime, 4, '0', STR_PAD_LEFT);
 
         if (! preg_match('/^\d{4}$/', $deptime)) {
-            return false;
+            return null;
         }
 
         $hours = (int) substr($deptime, 0, 2);
         $minutes = (int) substr($deptime, 2, 2);
 
         if ($hours > 23 || $minutes > 59) {
-            return false;
+            return null;
         }
 
         $filed = $now->copy()->setTime($hours, $minutes, 0);
@@ -591,7 +599,7 @@ class PassengerBoardingEngine
             $filed->addDay();
         }
 
-        return $now->greaterThanOrEqualTo($filed->copy()->subMinutes(config('passengers.boarding_lock_minutes_before_deptime')));
+        return $filed->subMinutes(config('passengers.boarding_lock_minutes_before_deptime'));
     }
 
     /**

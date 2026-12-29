@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\RecordVatsimFlights;
 use App\Models\AircraftType;
 use App\Models\Airport;
 use App\Models\Flight;
@@ -10,13 +11,17 @@ use App\Models\Passenger;
 use App\Services\FlightPlanner;
 use App\Services\InternationalDestinationRouter;
 use App\Services\PilotStats;
+use App\Services\RouteMap;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 
-// The signed-in pilot's own corner, one page with two tabs: /dashboard (their flight now, planning the next one, recent
-// flights) and /dashboard/stats (all their figures). Both addresses send the whole page with their tab open, and
+// The signed-in pilot's own corner, one page with two tabs: /dashboard (their flight now, planning the next one, and the
+// last month's flights) and /dashboard/stats (all their figures). Both addresses send the whole page with their tab open, and
 // public/js/dashboard.js swaps tabs in place. For a new year, log page or plan it asks the same address for just that
 // part (X-Fragment). Read for the CID they signed in with and no other, so nobody can see anyone else's.
 class DashboardController extends Controller
@@ -29,7 +34,13 @@ class DashboardController extends Controller
 
     private const PER_PAGE = 25;
 
-    public function __construct(private FlightPlanner $planner, private InternationalDestinationRouter $router) {}
+    /** The dashboard's figures, map and flights cover this many days; My stats has the rest. */
+    private const RECENT_DAYS = 30;
+
+    /** Flights listed on the dashboard before the rest are folded away. */
+    private const RECENT_FLIGHTS = 10;
+
+    public function __construct(private FlightPlanner $planner, private InternationalDestinationRouter $router, private RouteMap $routeMap) {}
 
     public function index(Request $request): Response
     {
@@ -46,29 +57,59 @@ class DashboardController extends Controller
             return $fragment('dashboard.stats', $this->statsData($request, $cid));
         }
 
-        $all = (new PilotStats($cid))->build();
+        $month = (new PilotStats($cid, lastDays: self::RECENT_DAYS))->build();
+
+        // The flight under way may be to somewhere they haven't landed before
+        $liveAirports = Airport::whereIn('icao', $month['live']->pluck('dep')->merge($month['live']->pluck('arr'))->filter())->get()->keyBy('icao');
 
         return response()->view('dashboard', [
             'user' => $request->user(),
             'tab' => $request->routeIs('my-stats') ? 'my-stats' : 'dashboard',
-            'summary' => $all['summary'],
-            'rank' => $all['rank'],
-            'live' => $all['live'],
-            'recent' => $all['flights']->take(5),
-            // The flight under way may be to somewhere they haven't landed before
-            'airportNames' => Airport::whereIn('icao', $all['live']->pluck('dep')->merge($all['live']->pluck('arr'))->filter())->pluck('name', 'icao')
-                ->union($all['airportNames']),
+            'summary' => $month['summary'],
+            'rank' => $month['rank'],
+            'live' => $month['live'],
+            'recentDays' => self::RECENT_DAYS,
+            'recent' => $month['flights'],
+            'recentShown' => self::RECENT_FLIGHTS,
+            'map' => $this->routeMap->build($month['flights']),
+            'everFlown' => PilotStats::years($cid) !== [],
+            'liveAirports' => $liveAirports,
+            'terminal' => $month['live']->filter->isBoarding()->mapWithKeys(fn (FlightSession $s) => [$s->id => $this->terminal($s, $liveAirports)]),
+            'airportNames' => $liveAirports->map(fn (Airport $a) => $a->name)->union($month['airportNames']),
             'planner' => $this->plannerData($request, $cid),
-            'stats' => $this->statsData($request, $cid, $all),
+            'stats' => $this->statsData($request, $cid),
         ])->header('Vary', 'X-Fragment');
     }
 
+    /**
+     * Passengers waiting at the departure who would take this flight, by boarding's rules, were it the only one
+     * boarding there, and when they will. Not capped at its seats.
+     *
+     * @param  Collection<string, Airport>  $airports
+     * @return array{direct: int, connecting: int, boards_at: ?Carbon}
+     */
+    private function terminal(FlightSession $session, Collection $airports): array
+    {
+        $coords = $airports->map(fn (Airport $a) => ['lat' => (float) $a->lat, 'lon' => (float) $a->lon])->all();
+        $dep = $this->router->reroute($session->dep, $coords);
+        $arr = $this->router->reroute($session->arr, $coords);
+
+        $route = $dep === null || $arr === null ? null : ($this->planner->plan($dep, $arr, $session->aircraft_icao, null, 1)['routes'][0] ?? null);
+        $boardsAt = Cache::get(RecordVatsimFlights::BOARDING_TIMES_KEY)[$session->id] ?? null;
+
+        return [
+            'direct' => $route['direct'] ?? 0,
+            'connecting' => $route['connecting'] ?? 0,
+            'boards_at' => $boardsAt !== null ? Carbon::parse($boardsAt) : null,
+        ];
+    }
+
     /** My stats: all time or one year, with a page of the flight log. */
-    private function statsData(Request $request, int $cid, ?array $all = null): array
+    private function statsData(Request $request, int $cid): array
     {
         $years = PilotStats::years($cid);
         $year = in_array((int) $request->query('year'), $years, true) ? (int) $request->query('year') : null;
-        $stats = $year === null && $all !== null ? $all : (new PilotStats($cid, $year))->build();
+        $stats = (new PilotStats($cid, $year))->build();
 
         $page = LengthAwarePaginator::resolveCurrentPage();
         $flights = new LengthAwarePaginator(
