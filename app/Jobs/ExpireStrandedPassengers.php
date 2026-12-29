@@ -45,24 +45,29 @@ class ExpireStrandedPassengers implements ShouldQueue
         $timedOut = 0;
         $unreachable = 0;
 
-        // Event passengers have no route history to check and their own end (GenerateEventPassengers cancels them)
-        foreach (Passenger::where('status', 'waiting')->whereNull('vatsim_event_id')->get() as $passenger) {
-            $isTimedOut = $passenger->expires_at !== null && $passenger->expires_at <= $now;
-            $isUnreachable = $passenger->current_icao !== $passenger->destination_icao
-                && $graph->widestPath($passenger->current_icao, $passenger->destination_icao) <= 0;
+        // Event passengers have no route history to check and their own end (GenerateEventPassengers cancels them).
+        // A thousand at a time: there can be too many waiting to hold in memory at once.
+        Passenger::where('status', 'waiting')->whereNull('vatsim_event_id')
+            ->select(['id', 'current_icao', 'destination_icao', 'expires_at'])
+            ->chunkById(1000, function ($passengers) use ($graph, $now, &$timedOut, &$unreachable) {
+                foreach ($passengers as $passenger) {
+                    $isTimedOut = $passenger->expires_at !== null && $passenger->expires_at <= $now;
+                    $isUnreachable = $passenger->current_icao !== $passenger->destination_icao
+                        && $graph->widestPath($passenger->current_icao, $passenger->destination_icao) <= 0;
 
-            if (! $isTimedOut && ! $isUnreachable) {
-                continue;
-            }
+                    if (! $isTimedOut && ! $isUnreachable) {
+                        continue;
+                    }
 
-            $passenger->update(['status' => 'stranded']);
+                    $passenger->update(['status' => 'stranded']);
 
-            PassengerEvent::record([$passenger->id], PassengerEvent::STRANDED, $passenger->current_icao, $isTimedOut
-                ? 'No flight in '.config('passengers.expiry_days')." days at {$passenger->current_icao}, so stranded."
-                : "No route from {$passenger->current_icao} to {$passenger->destination_icao} any more, so stranded.");
+                    PassengerEvent::record([$passenger->id], PassengerEvent::STRANDED, $passenger->current_icao, $isTimedOut
+                        ? 'No flight in '.config('passengers.expiry_days')." days at {$passenger->current_icao}, so stranded."
+                        : "No route from {$passenger->current_icao} to {$passenger->destination_icao} any more, so stranded.");
 
-            $isTimedOut ? $timedOut++ : $unreachable++;
-        }
+                    $isTimedOut ? $timedOut++ : $unreachable++;
+                }
+            });
 
         ActivityLog::record('ExpireStrandedPassengers', sprintf(
             'Stranded %d passengers (%d timed out, %d had an unreachable destination).',

@@ -117,8 +117,6 @@ class MapController extends Controller
                     'groundspeed' => $session->groundspeed,
                     'heading' => (float) ($session->heading ?? 0),
                     'status' => $session->status,
-                    // Where it's taxiing in with its passengers still on board
-                    'landed_icao' => $session->landed_at !== null ? $session->landed_icao : null,
                     'connected_on_ground' => (bool) $session->connected_on_ground,
                     'capacity' => $capacityByType[$session->aircraft_icao] ?? AircraftType::FALLBACK_MAX_PAX,
                     'session_id' => $session->id,
@@ -428,7 +426,6 @@ class MapController extends Controller
                 'arr' => $session->arr,
                 'aircraft_icao' => $session->aircraft_icao,
                 'airborne' => $session->status === 'airborne',
-                'landed_icao' => $session->landed_at !== null ? $session->landed_icao : null,
                 'position' => $session->lat !== null && $session->lon !== null ? [(float) $session->lon, (float) $session->lat] : null,
             ],
             'origin' => $origin,

@@ -517,16 +517,16 @@ function loadBlockHtml({ value, label, sub, parts, whole, more = '' }) {
         + `</div>`;
 }
 
-// One flight on the ground. Its seats stay empty until it pushes back, and full until it has parked after landing.
+// One flight on the ground. Its seats stay empty until it pushes back.
 function groundFlightHtml(p) {
     const count = Number(p.manifest_count ?? 0);
     const capacity = Number(p.capacity ?? 0);
     const parts = manifestParts(p);
-    const header = `<div class="row"><span><strong>${esc(p.callsign)}</strong> <span class="panel-muted">${esc(p.aircraft ?? '?')}</span> ${p.landed_icao ? `from ${esc(p.dep ?? '?')}, taxiing in` : `→ ${esc(p.arr ?? '?')}`}</span>`
+    const header = `<div class="row"><span><strong>${esc(p.callsign)}</strong> <span class="panel-muted">${esc(p.aircraft ?? '?')}</span> → ${esc(p.arr ?? '?')}</span>`
         + `<span class="num">${fmt(count)}/${capacity ? fmt(capacity) : '?'}${count && capacity ? ` <span class="panel-muted">· ${percent(count, capacity)}%</span>` : ''}</span></div>`;
 
     if (count === 0) {
-        return `<div class="load-flight">${header}${loadStackHtml([], capacity)}<div class="summary-sub">${p.landed_icao ? 'No passengers on board' : 'Passengers get on when it pushes back'}</div></div>`;
+        return `<div class="load-flight">${header}${loadStackHtml([], capacity)}<div class="summary-sub">Passengers get on when it pushes back</div></div>`;
     }
 
     return `<div class="load-flight">${header}${loadStackHtml(parts, Math.max(capacity, count))}`
@@ -535,10 +535,10 @@ function groundFlightHtml(p) {
 
 // Aircraft on the ground aren't drawn on the map; they're listed here.
 function groundAircraftSectionHtml(icao) {
-    const here = groundFlights.filter((f) => (f.properties.landed_icao ?? f.properties.dep) === icao);
+    const here = groundFlights.filter((f) => f.properties.dep === icao);
 
     if (here.length === 0) {
-        return popupSection('On the ground', `<span class="panel-muted">No aircraft boarding or taxiing in</span>`);
+        return popupSection('On the ground', `<span class="panel-muted">No aircraft boarding</span>`);
     }
 
     return popupSection(`On the ground · ${here.length}`, here.map((f) => groundFlightHtml(f.properties)).join(''));
@@ -1000,7 +1000,7 @@ function passengerDetailHtml(d) {
     }
 
     if (d.flight) {
-        const state = d.flight.airborne ? 'flying now' : d.flight.landed_icao ? 'landed, taxiing in' : 'boarded, on the ground';
+        const state = d.flight.airborne ? 'flying now' : 'boarded, on the ground';
         stops.push(`<li class="current"><span class="where">${esc(d.flight.arr)}</span> <span class="panel-muted">on ${esc(d.flight.callsign)}${d.flight.aircraft_icao ? ` · ${esc(d.flight.aircraft_icao)}` : ''} · ${state}</span></li>`);
     }
 
@@ -1010,7 +1010,7 @@ function passengerDetailHtml(d) {
 
     const status = d.status === 'waiting'
         ? `Waiting at ${esc(d.current_icao)}`
-        : d.status === 'boarded' ? (d.flight?.airborne ? 'In the air' : d.flight?.landed_icao ? `Taxiing in at ${esc(d.flight.landed_icao)}` : `Boarded at ${esc(d.current_icao)}`) : esc(d.status);
+        : d.status === 'boarded' ? (d.flight?.airborne ? 'In the air' : `Boarded at ${esc(d.current_icao)}`) : esc(d.status);
     const flown = d.history.length;
     const consoleSection = d.console_url
         ? panelSection('Console', `<a class="console-link" href="${esc(d.console_url)}">Why they boarded what they did &#9656;</a>`)
@@ -1225,7 +1225,7 @@ function renderStats() {
     const airborne = flightsData.features.length;
     const onGround = groundFlights.length;
     const flying = onBoard(flightsData.features);
-    const boardedOnGround = onBoard(groundFlights); // doors closed or taxiing in
+    const boardedOnGround = onBoard(groundFlights); // doors closed, not yet airborne
     const waiting = airportsData.features.reduce((sum, f) => sum + Number(f.properties.passengers_total ?? 0), 0);
 
     // Deliberately no tier color on the bars - this list ranks *live*

@@ -14,7 +14,7 @@ use App\Models\PassengerEvent;
 use App\Services\OzSystems\OzSystemsClient;
 use Illuminate\Support\Facades\Schedule;
 
-// The schedule only. Commands live in app/Console/Commands (flights:remove-implausible, passengers:reset, ozsystems:sync).
+// The schedule only. Commands live in app/Console/Commands (flights:remove-implausible, flights:recover-landings, passengers:reset, ozsystems:sync).
 
 // VATSIM Flight Data
 Schedule::job(new RecordVatsimFlights)->everyFifteenSeconds();

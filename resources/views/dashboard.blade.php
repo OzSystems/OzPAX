@@ -15,7 +15,6 @@
         .phase-closed { --from: #211808; --to: #5A4012; --dot: #FFC65C; }
         .phase-airborne { --from: #0B2140; --to: #1D5488; --dot: #7CC7FF; }
         .phase-diverting { --from: #2B0E0C; --to: #75241A; --dot: #FF8A7A; }
-        .phase-taxiing { --from: #0A2226; --to: #14535C; --dot: #6BE0EC; }
         .phase-diverted { --from: #260F22; --to: #5E2450; --dot: #F59AD6; }
         .phase-arrived { --from: #0A2419; --to: #17573A; --dot: #5EE0A0; }
         .now-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; font-size: 14.5px; color: #C7CEDD; }
@@ -193,9 +192,6 @@
             <div class="now-foot">
                 <div class="now-counts">
                     <span class="now-pax"><b>{{ $n($session->boarded_passengers_count) }}</b> {{ Str::plural('passenger', $session->boarded_passengers_count) }} on board</span>
-                    @if ($session->landed_at)
-                        <p class="now-when">Passengers get off once you've been stopped for {{ config('passengers.deboard_after_stationary_minutes') }} minutes</p>
-                    @endif
                     @if ($t = $terminal[$session->id] ?? null)
                         <span class="now-pax"><b>{{ $n($t['direct']) }}</b> waiting to fly direct</span>
                         <span class="now-pax"><b>{{ $n($t['connecting']) }}</b> waiting to connect at {{ $session->arr }}</span>

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ExpireStrandedPassengers;
 use App\Jobs\PurgeUnflownPassengers;
 use App\Jobs\TopUpPassengerNamePool;
 use App\Models\Flight;
@@ -64,6 +65,21 @@ class PassengerUpkeepTest extends TestCase
         app()->call([new PurgeUnflownPassengers, 'handle']);
 
         $this->assertNotNull($insideWindow->fresh());
+    }
+
+    public function test_everyone_out_of_time_is_stranded_however_many_are_waiting(): void
+    {
+        // More than one batch. Nothing is flown here, so staying put is the only way to still be waiting
+        $row = ['origin_icao' => 'YSSY', 'current_icao' => 'YSSY', 'destination_icao' => 'YSSY', 'status' => 'waiting', 'generated_at' => now(), 'last_movement_at' => now()];
+        foreach (array_chunk(range(1, 2500), 100) as $batch) {
+            Passenger::insert(array_map(fn (int $i) => $row + ['expires_at' => $i % 2 === 0 ? now()->subMinute() : now()->addDay()], $batch));
+        }
+
+        app()->call([new ExpireStrandedPassengers, 'handle']);
+
+        $this->assertSame(1250, Passenger::where('status', 'stranded')->count());
+        $this->assertSame(1250, Passenger::where('status', 'waiting')->where('expires_at', '>', now())->count());
+        $this->assertSame(1250, PassengerEvent::where('type', PassengerEvent::STRANDED)->count());
     }
 
     public function test_names_are_shared_so_nobody_goes_without(): void
