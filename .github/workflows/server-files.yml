@@ -1,21 +1,39 @@
 name: 🚀 OzPAX - Server Upload
-on: 
+on:
   push:
     branches:
       - main
+  workflow_dispatch:
+
+# One at a time, in order, and never stopped halfway
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
 jobs:
   web-deploy:
     name: 🎉 Deploy Program
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
     - name: 🚚 Get latest code
-      uses: actions/checkout@v2
-    
-    - name: 📂 Sync GitHub & Server Files
-      uses: SamKirkland/FTP-Deploy-Action@4.3.3
-      with:
-        server: sg2plzcpnl486124.prod.sin2.secureserver.net
-        username: github@ozpax.org
-        password: ${{ secrets.FTP_PASSWORD }}
-        timeout: 120000
-        server-dir: ozpax/
+      uses: actions/checkout@v4
+
+    - name: 📂 Send it to the server
+      shell: bash
+      env:
+        DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+        DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      run: |
+        umask 077
+        mkdir -p ~/.ssh
+        printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy
+        printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+        git archive --format=tar.gz HEAD |
+          ssh -T -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes -o ServerAliveInterval=30 "$DEPLOY_USER@$DEPLOY_HOST"
