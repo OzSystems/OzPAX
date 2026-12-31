@@ -23,6 +23,29 @@ class VatsimFeed
 
     private const ADDRESS_KEY = 'vatsim.feed_address';
 
+    /** Seconds without flights being updated from the feed before /up says so. */
+    private const MISSING_AFTER = 120;
+
+    private const LAST_USED_KEY = 'vatsim.feed_last_used';
+
+    /** Call this once flights have been updated from it, so that a stopped scheduler counts as having no data too. */
+    public static function used(): void
+    {
+        Cache::forever(self::LAST_USED_KEY, now()->getTimestamp());
+    }
+
+    /**
+     * What /up adds for the status page (System-Status) while there is no VATSIM data; null when all is well. /up still
+     * answers 200, as anything else makes a deploy put the previous version back.
+     */
+    public static function problem(): ?string
+    {
+        // Never used, or the cache was cleared: counted from now
+        $last = (int) Cache::rememberForever(self::LAST_USED_KEY, fn () => now()->getTimestamp());
+
+        return now()->getTimestamp() - $last > self::MISSING_AFTER ? "vatsim-data; since={$last}" : null;
+    }
+
     /**
      * @return object the whole feed: pilots, controllers, atis, ...
      *
