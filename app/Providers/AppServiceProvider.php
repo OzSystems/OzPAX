@@ -6,8 +6,10 @@ use App\Models\ActivityLog;
 use App\Models\User;
 use App\Services\OzSystems\MemberProvider;
 use App\Services\OzSystems\Members;
+use App\Services\VatsimFeed;
 use App\Support\Access;
 use Illuminate\Foundation\Events\DiagnosingHealth;
+use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +39,11 @@ class AppServiceProvider extends ServiceProvider
         // /up, which the status page checks each minute, also fails when the database does
         Event::listen(DiagnosingHealth::class, function () {
             DB::select('select 1');
+        });
+        Event::listen(RequestHandled::class, function (RequestHandled $event) {
+            if ($event->request->is('up') && $event->response->isOk() && ($problem = VatsimFeed::problem()) !== null) {
+                $event->response->headers->set('X-OzSystems-Degraded', $problem);
+            }
         });
 
         // Signed-in members are found in the copy of OzSystems' accounts, not a users table

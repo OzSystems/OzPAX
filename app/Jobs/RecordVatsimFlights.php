@@ -13,6 +13,7 @@ use App\Services\AircraftEnginesDatabaseClient;
 use App\Services\InternationalDestinationRouter;
 use App\Services\PassengerBoardingEngine;
 use App\Services\VatsimClient;
+use App\Services\VatsimFeed;
 use App\Support\GreatCircle;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -112,6 +113,8 @@ class RecordVatsimFlights implements ShouldQueue
             'at' => $now->toDateTimeString(),
             'positions_at' => $this->positionsFrom($pilots, $now),
         ]);
+
+        VatsimFeed::used();
 
         Cache::put(self::BOARDING_TIMES_KEY, $this->boardingTimes, now()->addMinutes(10));
 
